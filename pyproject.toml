@@ -3,7 +3,7 @@ requires = ["maturin>=1.0"]
 build-backend = "maturin"
 
 [project]
-name = "safetensor_patch"
+name = "tensortrack"
 version = "0.1.0"
 description = "Diff and patch safetensors models"
 requires-python = ">=3.8"
@@ -20,5 +20,4 @@ classifiers = [
 ]
 
 [tool.maturin]
-python-source = "python"
 features = ["pyo3/extension-module"]

@@ -1,7 +1,4 @@
 use pyo3::prelude::*;
-use std::path::PathBuf;
-
-use crate::{patch::PatchFile, Result};
 
 /// Create a patch between two safetensor files
 #[pyfunction]
