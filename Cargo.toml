@@ -1,0 +1,30 @@
+[package]
+name = "safetensor_patch"
+version = "0.1.0"
+edition = "2021"
+authors = ["james-a-page"]
+description = "A tool for creating and applying diffs to safetensor model files"
+license = "MIT"
+repository = "https://github.com/james-a-page/tensor-track"
+
+[dependencies]
+pyo3 = { version = "0.21", features = ["extension-module"] }
+safetensors = "0.3"
+sha2 = "0.10"
+zstd = "0.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rayon = "1.7"  # For parallel processing
+thiserror = "1.0"  # For error handling
+bytes = "1.4"  # For efficient byte manipulation
+
+[lib]
+name = "safetensor_patch"
+crate-type = ["cdylib"]
+
+[features]
+default = ["pyo3/extension-module"]
+
+[dev-dependencies]
+tempfile = "3.8"  # For tests
+criterion = "0.5"  # For benchmarks
