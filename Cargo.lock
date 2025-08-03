@@ -294,16 +294,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 
 [[package]]
-name = "safetensor_patch"
-version = "0.0.1-dev-01"
-dependencies = [
- "pyo3",
- "safetensors",
- "sha2",
- "zstd",
-]
-
-[[package]]
 name = "safetensors"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -390,6 +380,16 @@ name = "target-lexicon"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
+
+[[package]]
+name = "tensortrack"
+version = "0.0.1-dev-04"
+dependencies = [
+ "pyo3",
+ "safetensors",
+ "sha2",
+ "zstd",
+]
 
 [[package]]
 name = "typenum"

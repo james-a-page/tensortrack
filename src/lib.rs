@@ -1,4 +1,5 @@
 mod python;
+mod diff;
 
 use pyo3::prelude::*;
 
