@@ -1,6 +1,6 @@
 [package]
 name = "safetensor_patch"
-version = "0.1.0"
+version = "0.0.1-dev-01"
 edition = "2021"
 authors = ["james-a-page"]
 description = "A tool for creating and applying diffs to safetensor model files"

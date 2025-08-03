@@ -14,8 +14,17 @@ pub fn apply_patch(base_path: String, patch_path: String, output_path: String) -
     todo!()
 }
 
-pub(crate) fn register_module(m: &PyModule) -> PyResult<()> {
+/// Apply a patch to a base safetensor file
+#[pyfunction]
+pub fn hello() -> PyResult<String> {
+    // TODO: Implement patch application
+    Ok("Hi james".to_string())
+}
+
+
+pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(create_patch, m)?)?;
     m.add_function(wrap_pyfunction!(apply_patch, m)?)?;
+    m.add_function(wrap_pyfunction!(hello, m)?)?;
     Ok(())
 }
