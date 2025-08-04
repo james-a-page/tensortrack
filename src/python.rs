@@ -4,7 +4,7 @@ use safetensors::SafeTensors;
 use crate::diff::{self, TensorDiff};
 
 mod io {
-    pyo3::import_exception!(io, UnsupportedOperation);
+    pyo3::import_exception!(io, FileNotFoundError);
 }
 
 
@@ -16,23 +16,23 @@ pub fn hello() -> PyResult<String> {
 }
 
 #[pyfunction]
-pub fn diff_playground(path: String) -> PyResult<TensorDiff> {
-    let file = std::fs::read(path)?;
-    let origin_res = SafeTensors::deserialize(&file);
-    let origin;
+pub fn resolve_diff(path_origin: String, path_dest: String) -> PyResult<TensorDiff> {
+    let origin_file = std::fs::read(path_origin)?;
+    let origin_res = SafeTensors::deserialize(&origin_file);
 
-    if origin_res.is_ok() {
-        origin = origin_res.unwrap();
+    let dest_file = std::fs::read(path_dest)?;
+    let dest_res = SafeTensors::deserialize(&dest_file);
+
+    if let (Ok(origin), Ok(dest)) = (origin_res, dest_res) {
+        diff::resolve_diff(origin, dest)
     } else {
-        return Err(io::UnsupportedOperation::new_err(""));
+        Err(io::FileNotFoundError::new_err("issue reading safe tensor files"))
     }
-    let diff = diff::resolve_diff(origin)?;
-    Ok(diff)
 }
 
 
 pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(diff_playground, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_diff, m)?)?;
     m.add_function(wrap_pyfunction!(hello, m)?)?;
     Ok(())
 }
