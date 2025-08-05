@@ -7,14 +7,6 @@ mod io {
     pyo3::import_exception!(io, FileNotFoundError);
 }
 
-
-/// Apply a patch to a base safetensor file
-#[pyfunction]
-pub fn hello() -> PyResult<String> {
-    // TODO: Implement patch application
-    Ok("Hi james".to_string())
-}
-
 #[pyfunction]
 pub fn resolve_diff(path_origin: String, path_dest: String) -> PyResult<TensorDiff> {
     let origin_file = std::fs::read(path_origin)?;
@@ -33,6 +25,6 @@ pub fn resolve_diff(path_origin: String, path_dest: String) -> PyResult<TensorDi
 
 pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve_diff, m)?)?;
-    m.add_function(wrap_pyfunction!(hello, m)?)?;
+    m.add_class::<TensorDiff>()?;
     Ok(())
 }

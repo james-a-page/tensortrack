@@ -1,6 +1,11 @@
 import tensortrack as tt
+import pprint
 
-print(tt.__file__)
-print(tt.hello())
+diff = tt.resolve_diff(path, path2)
 
-print(tt.diff_playground("path"))
+print(diff.dest_hash)
+print(diff.origin_hash)
+
+for tensor in diff.changes:
+    print(diff.changes[tensor].data)
+    
