@@ -1,6 +1,6 @@
 [package]
-name = "safetensor_patch"
-version = "0.1.0"
+name = "tensortrack"
+version = "0.1.0-dev-17"
 edition = "2021"
 authors = ["james-a-page"]
 description = "A tool for creating and applying diffs to safetensor model files"
@@ -8,6 +8,7 @@ license = "MIT"
 repository = "https://github.com/james-a-page/tensor-track"
 
 [dependencies]
+memmap2 = "0.9.7"
 pyo3 = { version = "0.21", features = ["extension-module"] }
 safetensors = "0.3"     # Official safetensors crate
 sha2 = "0.10"           # For hashing
