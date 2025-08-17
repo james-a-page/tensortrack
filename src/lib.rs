@@ -1,7 +1,10 @@
-mod python;
-mod diff;
-
 use pyo3::prelude::*;
+
+pub mod diff;
+pub mod tensor_patch;
+pub mod compression;
+pub mod verification;
+mod python;
 
 /// Main Python module
 #[pymodule]

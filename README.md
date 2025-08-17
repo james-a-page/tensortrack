@@ -1,136 +1,90 @@
 # TensorTrack
  
-Bit of a dummy project currently.
-
-An optimistic copilot written readme below.. ¯\\_(ツ)_/¯ lets find out if we get there.
-
-##
-
 [![Crates.io](https://img.shields.io/crates/v/tensortrack.svg)](https://crates.io/crates/tensortrack)
 [![PyPI](https://img.shields.io/pypi/v/tensortrack.svg)](https://pypi.org/project/tensortrack/)
 [![Documentation](https://docs.rs/tensortrack/badge.svg)](https://docs.rs/tensortrack/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?logo=apache)](LICENSE)
 [![Build Status](https://github.com/james-a-page/tensor-track/workflows/CI/badge.svg)](https://github.com/james-a-page/tensor-track/actions)
 
-TensorTrack is a high-performance tool for creating, analyzing, and applying diffs to machine learning model weights stored in the SafeTensors format. It enables efficient version control and weight management for large AI models.
+TensorTrack is a Rust-first library and prototype tool for computing compact patches between machine-learning model weight files stored in the SafeTensors format. The project provides a Rust core and a PyO3-based Python extension used by small integration tests and benchmarks.
 
-## Features
+## Features (current)
 
-- 🚀 **Efficient Diffing**: Create compact diffs between model weights
-- 🔒 **SafeTensors Native**: Built on the official SafeTensors format for maximum compatibility
-- 🔍 **Smart Analysis**: Detailed insights into weight changes
-- 📦 **Compression Support**: Optional compression for smaller diff files
-- ⚡ **High Performance**: Built in Rust for optimal speed and memory usage
-- 🐍 **Python Integration**: Seamless Python bindings via PyO3
+- Compute diffs between SafeTensors files and write patch files.
+- Python bindings exposing convenience helpers (for example, `resolve_diff_and_write_patch`).
+- Atomic write path for file-backed patch creation (temporary file + atomic rename).
 
-## Installation
+## Status
 
-### Python
+This repository is under active development. The Python package is not necessarily published to PyPI from this source; to use the Python API locally, build the extension with `maturin develop -r` or install the package into your environment with `pip`.
+
+## Installation (developer)
+
+Prerequisites:
+- Rust (stable toolchain)
+- Python 3.9+
+- maturin (to build the Python extension)
+
+Build and run Rust tests:
 
 ```bash
-pip install tensortrack
+cargo test
 ```
 
-### Rust
+Build and install the Python extension locally:
 
 ```bash
-cargo add tensortrack
+maturin develop -r
+# or
+python -m pip install .
 ```
 
-## Quick Start
+Run Python tests (some tests skip when optional deps are missing):
 
-### Python
+```bash
+pytest tests/python -q
+```
+
+Run the torchvision snapshot benchmark (may skip if torch not installed):
+
+```bash
+pytest benchmarks/test_patch_torchvision_benchmark.py -q
+```
+
+Benchmark CSV/PNG outputs are placed under `benchmarks/benchmark_outputs/vision/` when run.
+
+## Quick examples
+
+High-level: create a patch between two safetensors files using the Python binding:
 
 ```python
-from tensortrack import TensorDiff
+import tensortrack
 
-# Create a diff between two models
-diff = TensorDiff.create("model_v1.safetensors", "model_v2.safetensors")
-
-# Apply the diff to update a model
-diff.apply("model_v1.safetensors", "updated_model.safetensors")
-
-# Analyze changes
-changes = diff.analyze()
-print(f"Changed tensors: {changes.summary()}")
+# writes a patch file that encodes changes from origin -> dest
+tensortrack.resolve_diff_and_write_patch('origin.safetensors', 'dest.safetensors', 'out.patch')
 ```
 
-### Rust
+Low-level: the Python extension also exposes read/write helpers for individual patch entries (see `src/python.rs` for exact names and semantics).
 
-```rust
-use tensortrack::{TensorDiff, SafeTensors};
-
-// Load models
-let model_v1 = SafeTensors::load("model_v1.safetensors")?;
-let model_v2 = SafeTensors::load("model_v2.safetensors")?;
-
-// Create diff
-let diff = TensorDiff::resolve_diff(model_v1, model_v2)?;
-
-// Save or analyze the diff
-diff.save("model_changes.diff")?;
-```
-
-## Use Cases
-
-- **Model Version Control**: Track changes between model iterations
-- **Distributed Training**: Efficiently share model updates
-- **A/B Testing**: Compare different model versions
-- **Storage Optimization**: Store model changes instead of full copies
-- **Collaborative Development**: Share and merge model improvements
-
-## Architecture
-
-TensorTrack is built with a focus on performance and reliability:
-
-- Core operations implemented in Rust
-- Python bindings via PyO3
-- Native SafeTensors integration
-- SHA-256 verification for data integrity
-- Optional zstd compression
-
-## Future Roadmap
-
-- [ ] Bidirectional diff application
-- [ ] Distributed diff computation
-- [ ] Tensor change visualization
-- [ ] Integration with popular ML frameworks
-- [ ] Advanced compression strategies
-- [ ] Web API for remote operations
-- [ ] Git-LFS integration
 
 ## Contributing
 
-Contributions are welcome! Please see our [Contributing Guidelines](CONTRIBUTING.md) for details on how to get started.
+See `CONTRIBUTING.md` for developer setup and contribution guidance. In short:
 
-## Performance
-
-TensorTrack is designed for handling large machine learning models efficiently:
-
-- Minimal memory overhead
-- Streaming operations where possible
-- Parallel processing capabilities
-- Optional compression for storage optimization
+- Run `cargo test` and `pytest` locally before opening PRs.
+- Use `maturin develop -r` to iterate on the Python extension.
+- Add unit tests for Rust changes and pytest tests for Python-facing behavior.
 
 ## License
 
-This project is licensed under the Apache 2.0 - see the [LICENSE](LICENSE) file for details.
+This project is released under the terms documented in `LICENSE`.
 
 ## Citation
 
-If you use TensorTrack in your research, please cite:
+If you use this software in research, please reference the repository.
 
-```bibtex
-@software{tensortrack2025,
-  title = {TensorTrack: Efficient Model Weight Diffing Tool},
-  author = {Page, James},
-  year = {2025},
-  url = {https://github.com/james-a-page/tensor-track}
-}
-```
+---
 
-## Support
-
-- 📚 [Documentation](https://docs.rs/tensortrack)
-- 🐛 [Issue Tracker](https://github.com/james-a-page/tensor-track/issues)
-- 💬 [Discussions](https://github.com/james-a-page/tensor-track/discussions)
+If you want, I can also:
+- Add a short `benchmarks/README.md` with exact commands and expected CSV/PNG paths; or
+- Add a CI workflow stub that builds the extension and runs the benchmark and uploads CSV/PNG artifacts.

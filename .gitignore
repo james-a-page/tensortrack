@@ -1,3 +1,6 @@
 misc-testing/*
 .venv
 target
+prompt
+benchmarks
+.*
