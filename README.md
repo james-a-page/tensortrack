@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/tensortrack.svg)](https://crates.io/crates/tensortrack)
 [![PyPI](https://img.shields.io/pypi/v/tensortrack.svg)](https://pypi.org/project/tensortrack/)
 [![Documentation](https://docs.rs/tensortrack/badge.svg)](https://docs.rs/tensortrack/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?logo=apache)](LICENSE)
 [![Build Status](https://github.com/james-a-page/tensor-track/workflows/CI/badge.svg)](https://github.com/james-a-page/tensor-track/actions)
 
 TensorTrack is a Rust-first library and prototype tool for computing compact patches between machine-learning model weight files stored in the SafeTensors format. The project provides a Rust core and a PyO3-based Python extension used by small integration tests and benchmarks.
