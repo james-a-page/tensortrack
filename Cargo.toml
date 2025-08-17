@@ -9,7 +9,7 @@ repository = "https://github.com/james-a-page/tensor-track"
 
 [dependencies]
 memmap2 = "0.9.7"
-pyo3 = { version = "0.21", features = ["extension-module"] }
+pyo3 = { version = "0.25.1", features = ["extension-module"] }
 safetensors = "0.3"     # Official safetensors crate
 sha2 = "0.10"           # For hashing
 zstd = "0.13"           # Compression
