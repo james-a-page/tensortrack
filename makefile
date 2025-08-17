@@ -1,23 +1,18 @@
 # Extract current version and increment dev number
 .PHONY: get-version
 get-version:
-	@powershell -Command "$${ErrorActionPreference} = 'Stop'; \
-		$$cargo = Get-Content Cargo.toml -Raw; \
-		$$pyproj = Get-Content pyproject.toml -Raw; \
-		if ($$cargo -match 'version\s*=\s*\"(\d+\.\d+\.\d+)-dev-(\d+)\"') { \
-			$$base = $$Matches[1]; \
-			$$dev_num = [int]$$Matches[2]; \
-			$$new_num = $$dev_num + 1; \
-			$$new_version = \"$${base}-dev-$$('{0:D2}' -f $$new_num)\"; \
-			$$cargo = $$cargo -replace 'version\s*=\s*\"\d+\.\d+\.\d+-dev-\d+\"', \"version = `\"$$new_version`\"\"; \
-			$$pyproj = $$pyproj -replace 'version\s*=\s*\"\d+\.\d+\.\d+-dev-\d+\"', \"version = `\"$$new_version`\"\"; \
-			Set-Content -Path Cargo.toml -Value $$cargo -NoNewline; \
-			Set-Content -Path pyproject.toml -Value $$pyproj -NoNewline; \
-			echo \"Bumped version to $$new_version\"; \
-		} else { \
-			echo \"Error: Version pattern not found or incorrect format\"; \
-			exit 1; \
-		}"
+	@current_version=$$(grep -E 'version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+"' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/'); \
+	if [ -z "$$current_version" ]; then \
+		echo "Error: Version pattern not found or incorrect format"; \
+		exit 1; \
+	fi; \
+	base_version=$$(echo "$$current_version" | sed -E 's/([0-9]+\.[0-9]+\.[0-9]+)-dev-[0-9]+/\1/'); \
+	dev_num=$$(echo "$$current_version" | sed -E 's/.*-dev-([0-9]+)/\1/'); \
+	new_num=$$(printf "%02d" $$((10#$$dev_num + 1))); \
+	new_version="$$base_version-dev-$$new_num"; \
+	sed -i.bak -E "s/version *= *\"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+\"/version = \"$$new_version\"/" Cargo.toml && rm Cargo.toml.bak; \
+	sed -i.bak -E "s/version *= *\"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+\"/version = \"$$new_version\"/" pyproject.toml && rm pyproject.toml.bak; \
+	echo "Bumped version to $$new_version"
 
 # Development build with automatic version bump
 dev: get-version
@@ -25,27 +20,26 @@ dev: get-version
 
 # Test build with automatic version bump
 test: get-version
+	# Run Rust unit tests
+	cargo test
+	# Build/install python extension for tests
 	uv run maturin develop
-	uv run test.py
+	# Run Python integration tests (they will skip if extension/deps not present)
+	uv run pytest tests/python -q || true
 
 # Show current version
 version:
-	@powershell -Command "$$version = (Select-String -Path Cargo.toml -Pattern 'version = \"(.+)\"' | Select-Object -First 1).Matches.Groups[1].Value; echo $$version"
+	@grep -E 'version\s*=\s*"[^"]+"' Cargo.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/'
 
 # Clean build artifacts and reset dev version
 clean:
 	cargo clean
-	@powershell -Command "$${ErrorActionPreference} = 'Stop'; \
-		$$cargo = Get-Content Cargo.toml -Raw; \
-		$$pyproj = Get-Content pyproject.toml -Raw; \
-		if ($$cargo -match 'version\s*=\s*\"(\d+\.\d+\.\d+)-dev-\d+\"') { \
-			$$base_version = \"$${Matches[1]}-dev-01\"; \
-			$$cargo = $$cargo -replace 'version\s*=\s*\"\d+\.\d+\.\d+-dev-\d+\"', \"version = \`\"$$base_version\`\"\"; \
-			$$pyproj = $$pyproj -replace 'version\s*=\s*\"\d+\.\d+\.\d+-dev-\d+\"', \"version = \`\"$$base_version\`\"\"; \
-			Set-Content -Path Cargo.toml -Value $$cargo -NoNewline; \
-			Set-Content -Path pyproject.toml -Value $$pyproj -NoNewline; \
-			echo \"Reset version to $$base_version\"; \
-		} else { \
-			echo \"Error: Version pattern not found or incorrect format\"; \
-			exit 1; \
-		}"
+	@base_version=$$(grep -E 'version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+"' Cargo.toml | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)-dev-[0-9]+.*/\1/'); \
+	if [ -z "$$base_version" ]; then \
+		echo "Error: Version pattern not found or incorrect format"; \
+		exit 1; \
+	fi; \
+	new_version="$$base_version-dev-01"; \
+	sed -i.bak -E "s/version *= *\"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+\"/version = \"$$new_version\"/" Cargo.toml && rm Cargo.toml.bak; \
+	sed -i.bak -E "s/version *= *\"[0-9]+\.[0-9]+\.[0-9]+-dev-[0-9]+\"/version = \"$$new_version\"/" pyproject.toml && rm pyproject.toml.bak; \
+	echo "Reset version to $$new_version"

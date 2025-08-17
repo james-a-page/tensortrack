@@ -1,6 +1,6 @@
 [package]
 name = "tensortrack"
-version = "0.1.0-dev-18"
+version = "0.1.0-dev-27"
 edition = "2021"
 authors = ["james-a-page"]
 description = "A tool for creating and applying diffs to safetensor model files"
