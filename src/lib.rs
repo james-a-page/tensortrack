@@ -8,7 +8,7 @@ mod python;
 
 /// Main Python module
 #[pymodule]
-fn tensortrack(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn tensortracker(m: &Bound<'_, PyModule>) -> PyResult<()> {
     python::register_module(m)?;
     Ok(())
 }

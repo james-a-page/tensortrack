@@ -1,4 +1,4 @@
-import tensortrack as tt
+import tensortracker as tt
 import pprint
 
 diff = tt.resolve_diff(path, path2)

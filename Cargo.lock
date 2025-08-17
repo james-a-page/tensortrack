@@ -384,7 +384,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tensortrack"
+name = "tensortracker"
 version = "0.1.0"
 dependencies = [
  "memmap2",

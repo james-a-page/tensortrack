@@ -1,8 +1,6 @@
 # TensorTrack
  
-[![Crates.io](https://img.shields.io/crates/v/tensortrack.svg)](https://crates.io/crates/tensortrack)
-[![PyPI](https://img.shields.io/pypi/v/tensortrack.svg)](https://pypi.org/project/tensortrack/)
-[![Documentation](https://docs.rs/tensortrack/badge.svg)](https://docs.rs/tensortrack/)
+[![PyPI](https://img.shields.io/pypi/v/tensortracker.svg)](https://pypi.org/project/tensortracker/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?logo=apache)](LICENSE)
 [![Build Status](https://github.com/james-a-page/tensor-track/workflows/CI/badge.svg)](https://github.com/james-a-page/tensor-track/actions)
 
@@ -58,10 +56,10 @@ Benchmark CSV/PNG outputs are placed under `benchmarks/benchmark_outputs/vision/
 High-level: create a patch between two safetensors files using the Python binding:
 
 ```python
-import tensortrack
+import tensortracker
 
 # writes a patch file that encodes changes from origin -> dest
-tensortrack.resolve_diff_and_write_patch('origin.safetensors', 'dest.safetensors', 'out.patch')
+tensortracker.resolve_diff_and_write_patch('origin.safetensors', 'dest.safetensors', 'out.patch')
 ```
 
 Low-level: the Python extension also exposes read/write helpers for individual patch entries (see `src/python.rs` for exact names and semantics).

@@ -3042,7 +3042,7 @@ wheels = [
 ]
 
 [[package]]
-name = "tensortrack"
+name = "tensortracker"
 version = "0.1.0.dev27"
 source = { editable = "." }
 dependencies = [
