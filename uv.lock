@@ -1701,7 +1701,7 @@ wheels = [
 
 [[package]]
 name = "tensortrack"
-version = "0.1.0.dev17"
+version = "0.1.0.dev18"
 source = { editable = "." }
 dependencies = [
     { name = "maturin" },
