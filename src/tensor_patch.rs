@@ -216,6 +216,27 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
     pub fn into_inner(self) -> T {
         self.file
     }
+
+    /// Return a reference to the internal patch map (names -> TensorPatch).
+    /// Useful for read-only inspection of available patches and their metadata.
+    pub fn patches(&self) -> &HashMap<String, TensorPatch> {
+        &self.patch_map
+    }
+
+    /// Read all patches and their payload bytes into a HashMap.
+    /// This is a convenience method for consumers that need the patch
+    /// payloads in memory (for example to apply them to a base set of tensors).
+    pub fn read_all_patches(&mut self) -> io::Result<HashMap<String, (TensorPatch, Vec<u8>)>> {
+        let mut out = HashMap::new();
+        // Determine deterministic order to read patches
+        let mut keys: Vec<String> = self.patch_map.keys().cloned().collect();
+        keys.sort();
+        for k in keys.iter() {
+            let (p, data) = self.read_patch(k)?;
+            out.insert(k.clone(), (p, data));
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(any(unix, windows))]
@@ -369,6 +390,45 @@ mod header_tests {
     }
 
     #[test]
+    fn test_write_and_read_patch_in_memory() {
+        use std::io::Cursor;
+
+        // Create an in-memory TensorPatchFile
+        let buf = Cursor::new(Vec::new());
+        let mut tpf = TensorPatchFile::create(buf, "origin_hash".to_string(), "dest_hash".to_string()).expect("create tpf");
+
+        // Prepare a small payload
+        let data: Vec<u8> = vec![1u8, 2, 3, 4];
+        let patch = TensorPatch {
+            dtype: Dtype::F32,
+            shape: vec![2, 2],
+            data_offset: 0,
+            data_len: data.len() as u64,
+            is_delta: true,
+        };
+
+        // Write patch
+        tpf.write_patch("layer1", patch.clone(), &data).expect("write_patch");
+
+    // Consume into inner buffer, rewind to start and re-open for reading
+    let mut inner = tpf.into_inner();
+    use std::io::Seek;
+    use std::io::SeekFrom;
+    inner.seek(SeekFrom::Start(0)).expect("seek to start");
+    let mut tpf2 = TensorPatchFile::open(inner).expect("open tpf2");
+
+        // Available patches should include our layer
+        let avail = tpf2.available_patches();
+        assert!(avail.contains(&"layer1".to_string()));
+
+        // Read back the patch and verify contents
+        let (read_patch, read_data) = tpf2.read_patch("layer1").expect("read_patch");
+        assert_eq!(read_patch.shape, vec![2_usize, 2_usize]);
+        assert_eq!(read_data, data);
+        assert!(read_patch.is_delta);
+    }
+
+    #[test]
     fn test_header_serialization() {
         let header = PatchHeader::new(
             "origin123".to_string(),
@@ -402,6 +462,144 @@ mod patch_file_tests {
             .flat_map(|x| x.to_le_bytes())
             .collect();
         (patch, data)
+    }
+
+    #[test]
+    fn test_write_and_read_multiple_patches() {
+        // Construct a patch file buffer containing two patches and open it with TensorPatchFile::open
+        let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
+        let p1 = TensorPatch { dtype: Dtype::F32, shape: vec![2,2], data_offset:0, data_len: 16, is_delta: true };
+        let data1 = vec![1u8; 16];
+        patch_map.insert("weights".to_string(), p1.clone());
+
+        let p2 = TensorPatch { dtype: Dtype::I32, shape: vec![1,3], data_offset:0, data_len: 12, is_delta: true };
+        let data2 = vec![2u8; 12];
+        patch_map.insert("bias".to_string(), p2.clone());
+
+        // Assemble header and metadata similar to atomic writer
+        let mut header = PatchHeader::new("o1".to_string(), "d1".to_string());
+        let mut last_header_len = 0usize;
+        let mut header_json: Vec<u8>;
+        let mut metadata_json: Vec<u8>;
+
+        for _ in 0..16 {
+            metadata_json = serde_json::to_vec(&patch_map).unwrap();
+            header.metadata_len = metadata_json.len() as u64;
+            header_json = serde_json::to_vec(&header).unwrap();
+            let header_size = 4 + 8 + header_json.len() as u64;
+
+            // Assign offsets deterministically
+            let mut offset = header_size;
+            let mut keys: Vec<String> = patch_map.keys().cloned().collect();
+            keys.sort();
+            for k in keys.iter() {
+                if let Some(p) = patch_map.get_mut(k) {
+                    p.data_offset = offset;
+                    offset += p.data_len;
+                }
+            }
+            header.data_offset = offset;
+
+            metadata_json = serde_json::to_vec(&patch_map).unwrap();
+            header.metadata_len = metadata_json.len() as u64;
+            header_json = serde_json::to_vec(&header).unwrap();
+
+            if header_json.len() == last_header_len { break; }
+            last_header_len = header_json.len();
+        }
+
+        header_json = serde_json::to_vec(&header).unwrap();
+        metadata_json = serde_json::to_vec(&patch_map).unwrap();
+
+        // Build buffer: magic + header_len + header_json + data blocks + metadata
+        let mut buffer: Vec<u8> = Vec::new();
+        buffer.extend_from_slice(MAGIC_NUMBER);
+        let header_len_u64 = header_json.len() as u64;
+        buffer.extend_from_slice(&header_len_u64.to_le_bytes());
+        buffer.extend_from_slice(&header_json);
+
+        // Append data blocks in deterministic order
+        let mut keys: Vec<String> = patch_map.keys().cloned().collect();
+        keys.sort();
+        for k in keys.iter() {
+            if k == "weights" { buffer.extend_from_slice(&data1); }
+            else if k == "bias" { buffer.extend_from_slice(&data2); }
+        }
+
+        buffer.extend_from_slice(&metadata_json);
+
+        // Open buffer with Cursor and validate
+        let cursor = Cursor::new(buffer);
+        let mut reopened = TensorPatchFile::open(cursor).unwrap();
+        let names = reopened.available_patches();
+        assert!(names.contains(&"weights".to_string()));
+        assert!(names.contains(&"bias".to_string()));
+
+        let all = reopened.read_all_patches().unwrap();
+        let (rp1, rd1) = &all["weights"];
+        assert_eq!(rd1, &data1);
+        let (rp2, rd2) = &all["bias"];
+        assert_eq!(rd2, &data2);
+    }
+
+    #[test]
+    fn test_inspect_and_read_all_roundtrip() {
+        // Build a patch file buffer with one small patch and inspect it
+        let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
+        let p = TensorPatch { dtype: Dtype::U8, shape: vec![4], data_offset:0, data_len: 4, is_delta: true };
+        let data = vec![9u8; 4];
+        patch_map.insert("small".to_string(), p.clone());
+
+        let mut header = PatchHeader::new("origx".to_string(), "desty".to_string());
+        let mut last_header_len = 0usize;
+        let mut header_json: Vec<u8>;
+        let mut metadata_json: Vec<u8>;
+
+        for _ in 0..8 {
+            metadata_json = serde_json::to_vec(&patch_map).unwrap();
+            header.metadata_len = metadata_json.len() as u64;
+            header_json = serde_json::to_vec(&header).unwrap();
+            let header_size = 4 + 8 + header_json.len() as u64;
+            let mut offset = header_size;
+            let mut keys: Vec<String> = patch_map.keys().cloned().collect();
+            keys.sort();
+            for k in keys.iter() {
+                if let Some(p) = patch_map.get_mut(k) {
+                    p.data_offset = offset;
+                    offset += p.data_len;
+                }
+            }
+            header.data_offset = offset;
+            metadata_json = serde_json::to_vec(&patch_map).unwrap();
+            header.metadata_len = metadata_json.len() as u64;
+            header_json = serde_json::to_vec(&header).unwrap();
+            if header_json.len() == last_header_len { break; }
+            last_header_len = header_json.len();
+        }
+
+        header_json = serde_json::to_vec(&header).unwrap();
+        metadata_json = serde_json::to_vec(&patch_map).unwrap();
+
+        let mut buffer: Vec<u8> = Vec::new();
+        buffer.extend_from_slice(MAGIC_NUMBER);
+        let header_len_u64 = header_json.len() as u64;
+        buffer.extend_from_slice(&header_len_u64.to_le_bytes());
+        buffer.extend_from_slice(&header_json);
+        buffer.extend_from_slice(&data);
+        buffer.extend_from_slice(&metadata_json);
+
+        let cursor = Cursor::new(buffer.clone());
+        let opened = TensorPatchFile::open(cursor).unwrap();
+        let header_r = opened.header();
+        assert_eq!(header_r.origin_hash, "origx");
+        assert_eq!(header_r.dest_hash, "desty");
+
+        let cursor2 = Cursor::new(buffer);
+        let mut reopened = TensorPatchFile::open(cursor2).unwrap();
+        let all = reopened.read_all_patches().unwrap();
+        assert!(all.contains_key("small"));
+        let (rp, rd) = &all["small"];
+        assert_eq!(rd.len(), rp.data_len as usize);
     }
 
     #[test]
