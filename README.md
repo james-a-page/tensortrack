@@ -37,20 +37,6 @@ maturin develop -r
 python -m pip install .
 ```
 
-Run Python tests (some tests skip when optional deps are missing):
-
-```bash
-pytest tests/python -q
-```
-
-Run the torchvision snapshot benchmark (may skip if torch not installed):
-
-```bash
-pytest benchmarks/test_patch_torchvision_benchmark.py -q
-```
-
-Benchmark CSV/PNG outputs are placed under `benchmarks/benchmark_outputs/vision/` when run.
-
 ## Quick examples
 
 High-level: create a patch between two safetensors files using the Python binding:
@@ -80,9 +66,3 @@ This project is released under the terms documented in `LICENSE`.
 ## Citation
 
 If you use this software in research, please reference the repository.
-
----
-
-If you want, I can also:
-- Add a short `benchmarks/README.md` with exact commands and expected CSV/PNG paths; or
-- Add a CI workflow stub that builds the extension and runs the benchmark and uploads CSV/PNG artifacts.
