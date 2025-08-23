@@ -95,7 +95,7 @@ pub fn resolve_diff(origin: SafeTensors, dest: SafeTensors) -> Result<TensorDiff
 
 /// Compute the diff between two SafeTensors and write a patch file representing
 /// the changes to `out_path`. Returns the same TensorDiff as `resolve_diff`.
-pub fn resolve_diff_and_write_patch(origin: SafeTensors, dest: SafeTensors, out_path: &Path) -> Result<TensorDiff, PyErr> {
+pub fn resolve_diff_and_write_patch(origin: SafeTensors, dest: SafeTensors, out_path: &Path, allow_lossy: bool) -> Result<TensorDiff, PyErr> {
     // Compute diff inline (don't consume dest before writing patches)
     let mut changes = HashMap::new();
     let origin_names: Vec<&String> = origin.names();
@@ -152,9 +152,30 @@ pub fn resolve_diff_and_write_patch(origin: SafeTensors, dest: SafeTensors, out_
     for (name, _delta) in changes.iter() {
         if let Ok(dest_tensor) = dest.tensor(name) {
             let data = dest_tensor.data().to_vec();
-            // Choose best compression
+            let mut candidates: Vec<(String, Vec<u8>)> = Vec::new();
+            // raw destination payload
+            candidates.push(("raw".to_string(), data.clone()));
+
+            // If origin has tensor, try residuals for floating types
+            if let Ok(origin_tensor) = origin.tensor(name) {
+                if let Some(res_bytes) = compression::compute_residual_bytes(origin_tensor.data(), &data, dest_tensor.dtype()) {
+                    candidates.push(("residual".to_string(), res_bytes.clone()));
+                    // quantize residuals (lossy) only when caller allows lossy compression
+                    if allow_lossy {
+                        if let Some(q) = compression::quantize_residual_int8(&res_bytes) {
+                            candidates.push(("quant_res8".to_string(), q));
+                        }
+                    }
+                    // sparse encoding: encode only changed elements (lossless)
+                    if let Some(s) = compression::compute_sparse_bytes(origin_tensor.data(), &data, dest_tensor.dtype()) {
+                        candidates.push(("sparse".to_string(), s));
+                    }
+                }
+            }
+
+            // Evaluate payloads (raw, residual, quantized) and their compressed forms
             let is_fp16 = matches!(dest_tensor.dtype(), Dtype::F16);
-            let (method_opt, payload) = match compression::choose_best_compression(&data, is_fp16) {
+            let (method_opt, payload) = match compression::evaluate_payload_candidates(candidates, is_fp16, allow_lossy) {
                 Ok(pair) => pair,
                 Err(_) => (None, data.clone()),
             };

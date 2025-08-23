@@ -200,37 +200,79 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             self.file.read_exact(&mut raw_data)?;
         }
 
-        // Handle decompression if recorded
+        // Handle decompression if recorded. We accept labels produced by the
+        // chooser such as "raw_zstd", "residual_zstd", "quant_res8_zstd".
         if let Some(method) = &patch.compression {
-            match method.as_str() {
-                "zstd" => {
-                    // We don't store original size in header currently; attempt to
-                    // decompress with a guess by letting the library grow buffer.
-                    // Use the decompress helper which expects original size: when
-                    // unknown, try a naive doubling approach.
-                    let out = Vec::<u8>::with_capacity(patch.data_len as usize * 4);
-                    // Try decompressor convenience API
-                    match crate::compression::decompress_data(&raw_data, out.capacity()) {
-                        Ok(d) => return Ok((patch.clone(), d)),
-                        Err(_) => {
-                            // Fallback: try increasing capacity and retry a couple of times
-                            let mut cap = patch.data_len as usize * 4;
-                            for _ in 0..4 {
-                                cap *= 2;
-                                if let Ok(d2) = crate::compression::decompress_data(&raw_data, cap) {
-                                    return Ok((patch.clone(), d2));
-                                }
-                            }
-                            return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to decompress zstd payload"));
-                        }
+            // If the method name contains "zstd" we assume the stored bytes
+            // are zstd-compressed and attempt to decompress them. Otherwise
+            // we return the raw payload as-is and let higher-level logic
+            // interpret the payload format (residual, quantized, etc.).
+            if method.contains("zstd") {
+                // attempt to decompress with an increasing buffer size guess
+                let mut cap = (patch.data_len as usize).saturating_mul(4).max(1024);
+                for _ in 0..8 {
+                    if let Ok(d) = crate::compression::decompress_data(&raw_data, cap) {
+                        return Ok((patch.clone(), d));
                     }
+                    cap = cap.saturating_mul(2);
                 }
-                other => {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unknown compression method: {}", other)));
-                }
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("failed to decompress zstd payload for method {}", method)));
+            } else {
+                // Known non-zstd labels (residual, quant_res8, raw) are returned as-is
+                return Ok((patch.clone(), raw_data));
             }
         }
         Ok((patch.clone(), raw_data))
+    }
+
+    /// Read a patch and, if it represents a delta (residual/quant/sparse),
+    /// apply it to the provided origin bytes to reconstruct the destination
+    /// tensor bytes. If `origin_bytes_opt` is None and the patch needs origin
+    /// to reconstruct, an error is returned.
+    pub fn read_and_apply_patch(&mut self, name: &str, origin_bytes_opt: Option<&[u8]>) -> io::Result<(TensorPatch, Vec<u8>)> {
+        let (patch, payload) = self.read_patch(name)?;
+        if !patch.is_delta {
+            return Ok((patch, payload));
+        }
+
+        // If there is no compression label, treat payload as final bytes
+        if patch.compression.is_none() {
+            return Ok((patch, payload));
+        }
+
+        let label = patch.compression.clone().unwrap();
+        // If payload was stored compressed with zstd suffix, we already
+        // decompressed in read_patch. The label may include suffixes like
+        // "_zstd"; normalize by removing that for dispatch.
+        let base_label = label.strip_suffix("_zstd").unwrap_or(&label).to_string();
+
+        match base_label.as_str() {
+            "residual" => {
+                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for residual payload"))?;
+                if let Some(out) = crate::compression::apply_residual_bytes(origin, &payload, patch.dtype) {
+                    return Ok((patch, out));
+                }
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply residual payload"));
+            }
+            "quant_res8" => {
+                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for quantized payload"))?;
+                if let Some(out) = crate::compression::apply_quant_res8(origin, &payload, patch.dtype) {
+                    return Ok((patch, out));
+                }
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply quantized payload"));
+            }
+            "sparse" => {
+                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for sparse payload"))?;
+                if let Some(out) = crate::compression::apply_sparse_bytes(origin, &payload, patch.dtype) {
+                    return Ok((patch, out));
+                }
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply sparse payload"));
+            }
+            _ => {
+                // For any other label, return payload as-is (includes raw)
+                return Ok((patch, payload));
+            }
+        }
     }
 
     /// Get the header information
@@ -475,6 +517,145 @@ mod header_tests {
         assert_eq!(header.dest_hash, deserialized.dest_hash);
     }
 }
+
+// Roundtrip test: create patch entries from an origin/dest map, write into an
+// in-memory patch file, read patches back and reapply to origin and assert we
+// reconstruct the dest bytes exactly.
+#[cfg(test)]
+mod roundtrip_test {
+    use super::*;
+    use crate::compression;
+    use safetensors::Dtype;
+    use std::io::Cursor;
+
+    #[test]
+    fn create_and_reapply_patch_roundtrip() {
+        use std::collections::HashMap;
+
+        // Build origin and dest maps
+        let mut origin: HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = HashMap::new();
+        let mut dest:   HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = HashMap::new();
+
+        let origin_weights: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0];
+        let dest_weights:   Vec<f32> = vec![1.1, 1.9, 3.05, 4.0];
+        let origin_weights_bytes: Vec<u8> = origin_weights.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let dest_weights_bytes:   Vec<u8> = dest_weights.iter().flat_map(|v| v.to_le_bytes()).collect();
+        origin.insert("weights".to_string(), (Dtype::F32, vec![4usize], origin_weights_bytes.clone()));
+        dest.insert("weights".to_string(),   (Dtype::F32, vec![4usize], dest_weights_bytes.clone()));
+
+        let origin_bias: Vec<u8> = vec![9u8, 9, 9, 9];
+        origin.insert("bias".to_string(), (Dtype::U8, vec![4usize], origin_bias.clone()));
+        dest.insert("bias".to_string(),   (Dtype::U8, vec![4usize], origin_bias.clone()));
+
+        // In-memory tpf
+        let buf = Cursor::new(Vec::new());
+        let mut tpf = TensorPatchFile::create(buf, "orig_hash".to_string(), "dest_hash".to_string()).expect("create tpf");
+
+        let mut names: Vec<String> = dest.keys().cloned().collect();
+        names.sort();
+        for name in names.iter() {
+            let (dtype, _shape, dest_bytes) = &dest[name];
+            let origin_bytes_opt = origin.get(name).map(|t| t.2.clone());
+
+            if let Some(ob) = &origin_bytes_opt {
+                if ob == dest_bytes { continue; }
+            }
+
+            let mut candidates: Vec<(String, Vec<u8>)> = Vec::new();
+            candidates.push(("raw".to_string(), dest_bytes.clone()));
+            if let Some(ob) = origin_bytes_opt {
+                if let Some(res) = compression::compute_residual_bytes(&ob, &dest_bytes, *dtype) {
+                    candidates.push(("residual".to_string(), res.clone()));
+                    // tests default to lossless behavior; quantized (lossy)
+                    // candidates are only added via the public allow_lossy flag.
+                }
+            }
+
+            let is_fp16 = matches!(dtype, Dtype::F16);
+            let (method_opt, payload) = compression::evaluate_payload_candidates(candidates, is_fp16, false).expect("evaluate candidates");
+
+            let patch = TensorPatch {
+                dtype: *dtype,
+                shape: vec![4usize],
+                data_offset: 0,
+                data_len: payload.len() as u64,
+                is_delta: true,
+                compression: method_opt.clone(),
+            };
+            tpf.write_patch(name, patch, &payload).expect("write patch");
+        }
+
+        // Read and reapply
+        let mut inner = tpf.into_inner();
+        use std::io::Seek;
+        use std::io::SeekFrom;
+        inner.seek(SeekFrom::Start(0)).expect("seek");
+        let bytes = inner.into_inner();
+
+        let cursor = Cursor::new(bytes);
+        let mut reopened = TensorPatchFile::open(cursor).expect("open");
+        let all = reopened.read_all_patches().expect("read_all");
+
+        for (name, (patch, payload)) in all.into_iter() {
+            match patch.compression.clone() {
+                None => { origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), payload)); }
+                Some(label) => {
+                    if label.contains("residual") && !label.contains("quant") {
+                        let ob = origin.get(&name).expect("origin present").2.clone();
+                        let mut out = Vec::with_capacity(ob.len());
+                        if patch.dtype == Dtype::F32 {
+                            let mut i = 0usize;
+                            while i < ob.len() {
+                                let o = f32::from_le_bytes(ob[i..i+4].try_into().unwrap());
+                                let r = f32::from_le_bytes(payload[i..i+4].try_into().unwrap());
+                                let d = o + r;
+                                out.extend_from_slice(&d.to_le_bytes());
+                                i += 4;
+                            }
+                        } else if patch.dtype == Dtype::F64 {
+                            let mut i = 0usize;
+                            while i < ob.len() {
+                                let o = f64::from_le_bytes(ob[i..i+8].try_into().unwrap());
+                                let r = f64::from_le_bytes(payload[i..i+8].try_into().unwrap());
+                                let d = o + r;
+                                out.extend_from_slice(&d.to_le_bytes());
+                                i += 8;
+                            }
+                        } else { panic!("unexpected residual dtype"); }
+                        origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), out));
+                    } else if label.contains("quant_res8") {
+                        let scale = f32::from_le_bytes(payload[0..4].try_into().unwrap());
+                        let mut out = Vec::with_capacity(payload.len()-4);
+                        let ob = origin.get(&name).expect("origin present").2.clone();
+                        if patch.dtype == Dtype::F32 {
+                            let mut i = 4usize;
+                            let mut j = 0usize;
+                            while i < payload.len() {
+                                let q = payload[i] as i8 as f32;
+                                let r = q * scale;
+                                let o = f32::from_le_bytes(ob[j..j+4].try_into().unwrap());
+                                let d = o + r;
+                                out.extend_from_slice(&d.to_le_bytes());
+                                i += 1; j += 4;
+                            }
+                        } else { panic!("quant only implemented for f32 in test"); }
+                        origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), out));
+                    } else {
+                        origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), payload));
+                    }
+                }
+            }
+        }
+
+        for (k, (dtype, shape, data)) in dest.into_iter() {
+            let got = origin.get(&k).expect("got key");
+            assert_eq!(&dtype, &got.0);
+            assert_eq!(&shape, &got.1);
+            assert_eq!(&data, &got.2);
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod patch_file_tests {

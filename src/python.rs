@@ -166,7 +166,7 @@ pub fn create_patch(path_origin: String, path_dest: String) -> PyResult<Patch> {
     let tmp_path = tmp.path().to_owned();
 
     // call resolve_and_write to write the patch to the temp path
-    resolve_diff_and_write_patch(path_origin, path_dest, tmp_path.to_str().unwrap().to_string())
+    resolve_diff_and_write_patch(path_origin, path_dest, tmp_path.to_str().unwrap().to_string(), Some(false))
         .map_err(|e| exceptions::PyRuntimeError::new_err(format!("resolve/write failed: {}", e)))?;
 
     // read produced file bytes
@@ -266,17 +266,6 @@ fn read_bytes_from_path(path: &str) -> PyResult<Vec<u8>> {
     Ok(bytes)
 }
 
-// Helper: build a tensors map from a SafeTensors object
-fn build_tensors_map(origin: &SafeTensors) -> std::collections::HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> {
-    let mut tensors: std::collections::HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = std::collections::HashMap::new();
-    for name in origin.names() {
-        if let Ok(view) = origin.tensor(name) {
-            tensors.insert(name.clone(), (view.dtype(), view.shape().to_vec(), view.data().to_vec()));
-        }
-    }
-    tensors
-}
-
 pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve_diff, m)?)?;
     m.add_function(wrap_pyfunction!(create_patch_file, m)?)?;
@@ -297,7 +286,8 @@ pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
-pub fn resolve_diff_and_write_patch(path_origin: String, path_dest: String, out_patch: String) -> PyResult<()> {
+#[pyo3(signature = (path_origin="origin.safetensor".to_string(), path_dest="dest.safetensor".to_string(), out_patch="diff.tpatch".to_string(), allow_lossy=false))]
+pub fn resolve_diff_and_write_patch(path_origin: String, path_dest: String, out_patch: String, allow_lossy: Option<bool>) -> PyResult<()> {
     let origin_file = std::fs::read(&path_origin).map_err(|e| exceptions::PyIOError::new_err(format!("read origin error: {}", e)))?;
     let origin_res = SafeTensors::deserialize(&origin_file).map_err(|e| exceptions::PyRuntimeError::new_err(format!("origin deserialize: {}", e)))?;
 
@@ -305,7 +295,8 @@ pub fn resolve_diff_and_write_patch(path_origin: String, path_dest: String, out_
     let dest_res = SafeTensors::deserialize(&dest_file).map_err(|e| exceptions::PyRuntimeError::new_err(format!("dest deserialize: {}", e)))?;
 
     let out_path = std::path::Path::new(&out_patch);
-    crate::diff::resolve_diff_and_write_patch(origin_res, dest_res, out_path)
+    let allow = allow_lossy.unwrap_or(false);
+    crate::diff::resolve_diff_and_write_patch(origin_res, dest_res, out_path, allow)
         .map(|_d| ())
         .map_err(|e| exceptions::PyRuntimeError::new_err(format!("resolve/write patch failed: {}", e)))
 }

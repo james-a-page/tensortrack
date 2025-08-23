@@ -1,10 +1,10 @@
-# TensorTrack
+# TensorTracker
  
 [![PyPI](https://img.shields.io/pypi/v/tensortracker.svg)](https://pypi.org/project/tensortracker/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?logo=apache)](LICENSE)
 [![Build Status](https://github.com/james-a-page/tensor-track/workflows/CI/badge.svg)](https://github.com/james-a-page/tensor-track/actions)
 
-TensorTrack is a Rust-first library and prototype tool for computing compact patches between machine-learning model weight files stored in the SafeTensors format. The project provides a Rust core and a PyO3-based Python extension used by small integration tests and benchmarks.
+Currently a WIP to see where it gets to. Learning some rust with the help of some vibe coding (maybe a bad idea?). May fork into a tidier repo when it feels more fully fledged.
 
 ## Features (current)
 
@@ -20,7 +20,7 @@ This repository is under active development. The Python package is not necessari
 
 Prerequisites:
 - Rust (stable toolchain)
-- Python 3.9+
+- Python 3.12+
 - maturin (to build the Python extension)
 
 Build and run Rust tests:
@@ -49,15 +49,6 @@ tensortracker.resolve_diff_and_write_patch('origin.safetensors', 'dest.safetenso
 ```
 
 Low-level: the Python extension also exposes read/write helpers for individual patch entries (see `src/python.rs` for exact names and semantics).
-
-
-## Contributing
-
-See `CONTRIBUTING.md` for developer setup and contribution guidance. In short:
-
-- Run `cargo test` and `pytest` locally before opening PRs.
-- Use `maturin develop -r` to iterate on the Python extension.
-- Add unit tests for Rust changes and pytest tests for Python-facing behavior.
 
 ## License
 
