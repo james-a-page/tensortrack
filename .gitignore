@@ -8,4 +8,5 @@ benchmarks
 *.safetensors
 *.gz
 *.tpatch
+examples/notebooks/data
 .vscode
