@@ -1,8 +1,8 @@
-use std::io::{self, Read, Write, Seek, SeekFrom};
-use std::collections::HashMap;
 use memmap2::MmapMut;
 use safetensors::Dtype;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const MAGIC_NUMBER: &[u8; 4] = b"TPAT"; // Tensor PATch magic number
 const CURRENT_VERSION: u8 = 1;
@@ -56,16 +56,16 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
     pub fn create(mut file: T, origin_hash: String, dest_hash: String) -> io::Result<Self> {
         // Write magic number
         file.write_all(MAGIC_NUMBER)?;
-        
+
         // Create initial header
         let header = PatchHeader::new(origin_hash, dest_hash);
-        
+
         // Write header as JSON
         let header_json = serde_json::to_vec(&header)?;
         let header_len = header_json.len() as u64;
         file.write_all(&header_len.to_le_bytes())?;
         file.write_all(&header_json)?;
-        
+
         Ok(Self {
             file,
             header,
@@ -81,19 +81,22 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
         let mut magic = [0u8; 4];
         file.read_exact(&mut magic)?;
         if magic != *MAGIC_NUMBER {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid patch file format"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid patch file format",
+            ));
         }
-        
+
         // Read header length
         let mut header_len_bytes = [0u8; 8];
         file.read_exact(&mut header_len_bytes)?;
         let header_len = u64::from_le_bytes(header_len_bytes);
-        
+
         // Read and parse header
         let mut header_json = vec![0u8; header_len as usize];
         file.read_exact(&mut header_json)?;
         let header: PatchHeader = serde_json::from_slice(&header_json)?;
-        
+
         // Read patch map
         let mut patch_map = HashMap::new();
         if header.metadata_len > 0 {
@@ -103,7 +106,7 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             file.read_exact(&mut metadata_json)?;
             patch_map = serde_json::from_slice(&metadata_json)?;
         }
-        
+
         Ok(Self {
             file,
             header,
@@ -113,7 +116,12 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
     }
 
     /// Writes a tensor patch to the file
-    pub fn write_patch(&mut self, name: &str, mut patch: TensorPatch, data: &[u8]) -> io::Result<()> {
+    pub fn write_patch(
+        &mut self,
+        name: &str,
+        mut patch: TensorPatch,
+        data: &[u8],
+    ) -> io::Result<()> {
         // We need to determine the final header and metadata sizes before writing
         // There's a small dependency cycle: the header contains metadata_len and
         // data_offset, while the metadata contains the patch.data_offset value.
@@ -184,9 +192,11 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
 
     /// Reads a tensor patch from the file
     pub fn read_patch(&mut self, name: &str) -> io::Result<(TensorPatch, Vec<u8>)> {
-        let patch = self.patch_map.get(name)
+        let patch = self
+            .patch_map
+            .get(name)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Patch not found"))?;
-        
+
         // If memory mapped, use mmap
         let mut raw_data: Vec<u8>;
         if let Some(mmap) = &self.mmap {
@@ -216,7 +226,10 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
                     }
                     cap = cap.saturating_mul(2);
                 }
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("failed to decompress zstd payload for method {}", method)));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("failed to decompress zstd payload for method {}", method),
+                ));
             } else {
                 // Known non-zstd labels (residual, quant_res8, raw) are returned as-is
                 return Ok((patch.clone(), raw_data));
@@ -229,7 +242,11 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
     /// apply it to the provided origin bytes to reconstruct the destination
     /// tensor bytes. If `origin_bytes_opt` is None and the patch needs origin
     /// to reconstruct, an error is returned.
-    pub fn read_and_apply_patch(&mut self, name: &str, origin_bytes_opt: Option<&[u8]>) -> io::Result<(TensorPatch, Vec<u8>)> {
+    pub fn read_and_apply_patch(
+        &mut self,
+        name: &str,
+        origin_bytes_opt: Option<&[u8]>,
+    ) -> io::Result<(TensorPatch, Vec<u8>)> {
         let (patch, payload) = self.read_patch(name)?;
         if !patch.is_delta {
             return Ok((patch, payload));
@@ -248,25 +265,55 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
 
         match base_label.as_str() {
             "residual" => {
-                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for residual payload"))?;
-                if let Some(out) = crate::compression::apply_residual_bytes(origin, &payload, patch.dtype) {
+                let origin = origin_bytes_opt.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "origin bytes required for residual payload",
+                    )
+                })?;
+                if let Some(out) =
+                    crate::compression::apply_residual_bytes(origin, &payload, patch.dtype)
+                {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply residual payload"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "failed to apply residual payload",
+                ));
             }
             "quant_res8" => {
-                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for quantized payload"))?;
-                if let Some(out) = crate::compression::apply_quant_res8(origin, &payload, patch.dtype) {
+                let origin = origin_bytes_opt.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "origin bytes required for quantized payload",
+                    )
+                })?;
+                if let Some(out) =
+                    crate::compression::apply_quant_res8(origin, &payload, patch.dtype)
+                {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply quantized payload"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "failed to apply quantized payload",
+                ));
             }
             "sparse" => {
-                let origin = origin_bytes_opt.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "origin bytes required for sparse payload"))?;
-                if let Some(out) = crate::compression::apply_sparse_bytes(origin, &payload, patch.dtype) {
+                let origin = origin_bytes_opt.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "origin bytes required for sparse payload",
+                    )
+                })?;
+                if let Some(out) =
+                    crate::compression::apply_sparse_bytes(origin, &payload, patch.dtype)
+                {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to apply sparse payload"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "failed to apply sparse payload",
+                ));
             }
             _ => {
                 // For any other label, return payload as-is (includes raw)
@@ -389,12 +436,16 @@ impl TensorPatchFile<std::fs::File> {
 
         // Validate that metadata JSON deserializes cleanly before writing
         let _validate: HashMap<String, TensorPatch> = serde_json::from_slice(&metadata_json)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("metadata serialization invalid: {}", e)))?;
+            .map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("metadata serialization invalid: {}", e),
+                )
+            })?;
 
         // Build final file buffer: magic + header_len + header_json + concatenated data + metadata
-        let mut buffer: Vec<u8> = Vec::with_capacity(
-            4 + 8 + header_json.len() + metadata_json.len() + data.len(),
-        );
+        let mut buffer: Vec<u8> =
+            Vec::with_capacity(4 + 8 + header_json.len() + metadata_json.len() + data.len());
         buffer.extend_from_slice(MAGIC_NUMBER);
         let header_len_u64 = header_json.len() as u64;
         buffer.extend_from_slice(&header_len_u64.to_le_bytes());
@@ -449,11 +500,8 @@ mod header_tests {
 
     #[test]
     fn test_header_creation() {
-        let header = PatchHeader::new(
-            "origin123".to_string(),
-            "dest456".to_string(),
-        );
-        
+        let header = PatchHeader::new("origin123".to_string(), "dest456".to_string());
+
         assert_eq!(header.version, CURRENT_VERSION);
         assert_eq!(header.origin_hash, "origin123");
         assert_eq!(header.dest_hash, "dest456");
@@ -468,7 +516,9 @@ mod header_tests {
 
         // Create an in-memory TensorPatchFile
         let buf = Cursor::new(Vec::new());
-        let mut tpf = TensorPatchFile::create(buf, "origin_hash".to_string(), "dest_hash".to_string()).expect("create tpf");
+        let mut tpf =
+            TensorPatchFile::create(buf, "origin_hash".to_string(), "dest_hash".to_string())
+                .expect("create tpf");
 
         // Prepare a small payload
         let data: Vec<u8> = vec![1u8, 2, 3, 4];
@@ -482,14 +532,15 @@ mod header_tests {
         };
 
         // Write patch
-        tpf.write_patch("layer1", patch.clone(), &data).expect("write_patch");
+        tpf.write_patch("layer1", patch.clone(), &data)
+            .expect("write_patch");
 
-    // Consume into inner buffer, rewind to start and re-open for reading
-    let mut inner = tpf.into_inner();
-    use std::io::Seek;
-    use std::io::SeekFrom;
-    inner.seek(SeekFrom::Start(0)).expect("seek to start");
-    let mut tpf2 = TensorPatchFile::open(inner).expect("open tpf2");
+        // Consume into inner buffer, rewind to start and re-open for reading
+        let mut inner = tpf.into_inner();
+        use std::io::Seek;
+        use std::io::SeekFrom;
+        inner.seek(SeekFrom::Start(0)).expect("seek to start");
+        let mut tpf2 = TensorPatchFile::open(inner).expect("open tpf2");
 
         // Available patches should include our layer
         let avail = tpf2.available_patches();
@@ -504,14 +555,11 @@ mod header_tests {
 
     #[test]
     fn test_header_serialization() {
-        let header = PatchHeader::new(
-            "origin123".to_string(),
-            "dest456".to_string(),
-        );
-        
+        let header = PatchHeader::new("origin123".to_string(), "dest456".to_string());
+
         let serialized = serde_json::to_string(&header).unwrap();
         let deserialized: PatchHeader = serde_json::from_str(&serialized).unwrap();
-        
+
         assert_eq!(header.version, deserialized.version);
         assert_eq!(header.origin_hash, deserialized.origin_hash);
         assert_eq!(header.dest_hash, deserialized.dest_hash);
@@ -534,22 +582,40 @@ mod roundtrip_test {
 
         // Build origin and dest maps
         let mut origin: HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = HashMap::new();
-        let mut dest:   HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = HashMap::new();
+        let mut dest: HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = HashMap::new();
 
         let origin_weights: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0];
-        let dest_weights:   Vec<f32> = vec![1.1, 1.9, 3.05, 4.0];
-        let origin_weights_bytes: Vec<u8> = origin_weights.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let dest_weights_bytes:   Vec<u8> = dest_weights.iter().flat_map(|v| v.to_le_bytes()).collect();
-        origin.insert("weights".to_string(), (Dtype::F32, vec![4usize], origin_weights_bytes.clone()));
-        dest.insert("weights".to_string(),   (Dtype::F32, vec![4usize], dest_weights_bytes.clone()));
+        let dest_weights: Vec<f32> = vec![1.1, 1.9, 3.05, 4.0];
+        let origin_weights_bytes: Vec<u8> = origin_weights
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let dest_weights_bytes: Vec<u8> =
+            dest_weights.iter().flat_map(|v| v.to_le_bytes()).collect();
+        origin.insert(
+            "weights".to_string(),
+            (Dtype::F32, vec![4usize], origin_weights_bytes.clone()),
+        );
+        dest.insert(
+            "weights".to_string(),
+            (Dtype::F32, vec![4usize], dest_weights_bytes.clone()),
+        );
 
         let origin_bias: Vec<u8> = vec![9u8, 9, 9, 9];
-        origin.insert("bias".to_string(), (Dtype::U8, vec![4usize], origin_bias.clone()));
-        dest.insert("bias".to_string(),   (Dtype::U8, vec![4usize], origin_bias.clone()));
+        origin.insert(
+            "bias".to_string(),
+            (Dtype::U8, vec![4usize], origin_bias.clone()),
+        );
+        dest.insert(
+            "bias".to_string(),
+            (Dtype::U8, vec![4usize], origin_bias.clone()),
+        );
 
         // In-memory tpf
         let buf = Cursor::new(Vec::new());
-        let mut tpf = TensorPatchFile::create(buf, "orig_hash".to_string(), "dest_hash".to_string()).expect("create tpf");
+        let mut tpf =
+            TensorPatchFile::create(buf, "orig_hash".to_string(), "dest_hash".to_string())
+                .expect("create tpf");
 
         let mut names: Vec<String> = dest.keys().cloned().collect();
         names.sort();
@@ -558,7 +624,9 @@ mod roundtrip_test {
             let origin_bytes_opt = origin.get(name).map(|t| t.2.clone());
 
             if let Some(ob) = &origin_bytes_opt {
-                if ob == dest_bytes { continue; }
+                if ob == dest_bytes {
+                    continue;
+                }
             }
 
             let mut candidates: Vec<(String, Vec<u8>)> = Vec::new();
@@ -572,7 +640,9 @@ mod roundtrip_test {
             }
 
             let is_fp16 = matches!(dtype, Dtype::F16);
-            let (method_opt, payload) = compression::evaluate_payload_candidates(candidates, is_fp16, false).expect("evaluate candidates");
+            let (method_opt, payload) =
+                compression::evaluate_payload_candidates(candidates, is_fp16, false)
+                    .expect("evaluate candidates");
 
             let patch = TensorPatch {
                 dtype: *dtype,
@@ -598,7 +668,9 @@ mod roundtrip_test {
 
         for (name, (patch, payload)) in all.into_iter() {
             match patch.compression.clone() {
-                None => { origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), payload)); }
+                None => {
+                    origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), payload));
+                }
                 Some(label) => {
                     if label.contains("residual") && !label.contains("quant") {
                         let ob = origin.get(&name).expect("origin present").2.clone();
@@ -606,8 +678,8 @@ mod roundtrip_test {
                         if patch.dtype == Dtype::F32 {
                             let mut i = 0usize;
                             while i < ob.len() {
-                                let o = f32::from_le_bytes(ob[i..i+4].try_into().unwrap());
-                                let r = f32::from_le_bytes(payload[i..i+4].try_into().unwrap());
+                                let o = f32::from_le_bytes(ob[i..i + 4].try_into().unwrap());
+                                let r = f32::from_le_bytes(payload[i..i + 4].try_into().unwrap());
                                 let d = o + r;
                                 out.extend_from_slice(&d.to_le_bytes());
                                 i += 4;
@@ -615,17 +687,19 @@ mod roundtrip_test {
                         } else if patch.dtype == Dtype::F64 {
                             let mut i = 0usize;
                             while i < ob.len() {
-                                let o = f64::from_le_bytes(ob[i..i+8].try_into().unwrap());
-                                let r = f64::from_le_bytes(payload[i..i+8].try_into().unwrap());
+                                let o = f64::from_le_bytes(ob[i..i + 8].try_into().unwrap());
+                                let r = f64::from_le_bytes(payload[i..i + 8].try_into().unwrap());
                                 let d = o + r;
                                 out.extend_from_slice(&d.to_le_bytes());
                                 i += 8;
                             }
-                        } else { panic!("unexpected residual dtype"); }
+                        } else {
+                            panic!("unexpected residual dtype");
+                        }
                         origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), out));
                     } else if label.contains("quant_res8") {
                         let scale = f32::from_le_bytes(payload[0..4].try_into().unwrap());
-                        let mut out = Vec::with_capacity(payload.len()-4);
+                        let mut out = Vec::with_capacity(payload.len() - 4);
                         let ob = origin.get(&name).expect("origin present").2.clone();
                         if patch.dtype == Dtype::F32 {
                             let mut i = 4usize;
@@ -633,12 +707,15 @@ mod roundtrip_test {
                             while i < payload.len() {
                                 let q = payload[i] as i8 as f32;
                                 let r = q * scale;
-                                let o = f32::from_le_bytes(ob[j..j+4].try_into().unwrap());
+                                let o = f32::from_le_bytes(ob[j..j + 4].try_into().unwrap());
                                 let d = o + r;
                                 out.extend_from_slice(&d.to_le_bytes());
-                                i += 1; j += 4;
+                                i += 1;
+                                j += 4;
                             }
-                        } else { panic!("quant only implemented for f32 in test"); }
+                        } else {
+                            panic!("quant only implemented for f32 in test");
+                        }
                         origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), out));
                     } else {
                         origin.insert(name.clone(), (patch.dtype, patch.shape.clone(), payload));
@@ -655,7 +732,6 @@ mod roundtrip_test {
         }
     }
 }
-
 
 #[cfg(test)]
 mod patch_file_tests {
@@ -682,11 +758,25 @@ mod patch_file_tests {
     fn test_write_and_read_multiple_patches() {
         // Construct a patch file buffer containing two patches and open it with TensorPatchFile::open
         let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
-    let p1 = TensorPatch { dtype: Dtype::F32, shape: vec![2,2], data_offset:0, data_len: 16, is_delta: true, compression: None };
+        let p1 = TensorPatch {
+            dtype: Dtype::F32,
+            shape: vec![2, 2],
+            data_offset: 0,
+            data_len: 16,
+            is_delta: true,
+            compression: None,
+        };
         let data1 = vec![1u8; 16];
         patch_map.insert("weights".to_string(), p1.clone());
 
-    let p2 = TensorPatch { dtype: Dtype::I32, shape: vec![1,3], data_offset:0, data_len: 12, is_delta: true, compression: None };
+        let p2 = TensorPatch {
+            dtype: Dtype::I32,
+            shape: vec![1, 3],
+            data_offset: 0,
+            data_len: 12,
+            is_delta: true,
+            compression: None,
+        };
         let data2 = vec![2u8; 12];
         patch_map.insert("bias".to_string(), p2.clone());
 
@@ -718,7 +808,9 @@ mod patch_file_tests {
             header.metadata_len = metadata_json.len() as u64;
             header_json = serde_json::to_vec(&header).unwrap();
 
-            if header_json.len() == last_header_len { break; }
+            if header_json.len() == last_header_len {
+                break;
+            }
             last_header_len = header_json.len();
         }
 
@@ -736,8 +828,11 @@ mod patch_file_tests {
         let mut keys: Vec<String> = patch_map.keys().cloned().collect();
         keys.sort();
         for k in keys.iter() {
-            if k == "weights" { buffer.extend_from_slice(&data1); }
-            else if k == "bias" { buffer.extend_from_slice(&data2); }
+            if k == "weights" {
+                buffer.extend_from_slice(&data1);
+            } else if k == "bias" {
+                buffer.extend_from_slice(&data2);
+            }
         }
 
         buffer.extend_from_slice(&metadata_json);
@@ -750,9 +845,9 @@ mod patch_file_tests {
         assert!(names.contains(&"bias".to_string()));
 
         let all = reopened.read_all_patches().unwrap();
-    let (_rp1, rd1) = &all["weights"];
+        let (_rp1, rd1) = &all["weights"];
         assert_eq!(rd1, &data1);
-    let (_rp2, rd2) = &all["bias"];
+        let (_rp2, rd2) = &all["bias"];
         assert_eq!(rd2, &data2);
     }
 
@@ -760,7 +855,14 @@ mod patch_file_tests {
     fn test_inspect_and_read_all_roundtrip() {
         // Build a patch file buffer with one small patch and inspect it
         let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
-    let p = TensorPatch { dtype: Dtype::U8, shape: vec![4], data_offset:0, data_len: 4, is_delta: true, compression: None };
+        let p = TensorPatch {
+            dtype: Dtype::U8,
+            shape: vec![4],
+            data_offset: 0,
+            data_len: 4,
+            is_delta: true,
+            compression: None,
+        };
         let data = vec![9u8; 4];
         patch_map.insert("small".to_string(), p.clone());
 
@@ -787,7 +889,9 @@ mod patch_file_tests {
             metadata_json = serde_json::to_vec(&patch_map).unwrap();
             header.metadata_len = metadata_json.len() as u64;
             header_json = serde_json::to_vec(&header).unwrap();
-            if header_json.len() == last_header_len { break; }
+            if header_json.len() == last_header_len {
+                break;
+            }
             last_header_len = header_json.len();
         }
 
@@ -819,12 +923,9 @@ mod patch_file_tests {
     #[test]
     fn test_create_new_patch_file() {
         let cursor = Cursor::new(Vec::new());
-        let result = TensorPatchFile::create(
-            cursor,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        );
-        
+        let result =
+            TensorPatchFile::create(cursor, "origin123".to_string(), "dest456".to_string());
+
         assert!(result.is_ok());
         let patch_file = result.unwrap();
         assert_eq!(patch_file.header().origin_hash, "origin123");
@@ -834,11 +935,9 @@ mod patch_file_tests {
     #[test]
     fn test_write_and_read_patch() {
         let cursor = Cursor::new(Vec::new());
-        let mut patch_file = TensorPatchFile::create(
-            cursor,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        ).unwrap();
+        let mut patch_file =
+            TensorPatchFile::create(cursor, "origin123".to_string(), "dest456".to_string())
+                .unwrap();
 
         let (patch, data) = create_test_patch();
         let data_copy = data.clone();
@@ -854,18 +953,16 @@ mod patch_file_tests {
     #[test]
     fn test_patch_file_format() {
         let cursor = Cursor::new(Vec::new());
-        let mut patch_file = TensorPatchFile::create(
-            cursor,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        ).unwrap();
+        let mut patch_file =
+            TensorPatchFile::create(cursor, "origin123".to_string(), "dest456".to_string())
+                .unwrap();
 
         let (patch, data) = create_test_patch();
         patch_file.write_patch("layer1", patch, &data).unwrap();
 
         // Get the underlying data
         let mut file_data = patch_file.into_inner();
-        
+
         // Verify magic number
         let mut buf: [u8; 4] = [0; 4];
         let _ = file_data.seek(SeekFrom::Start(0));
@@ -888,11 +985,9 @@ mod patch_file_tests {
     #[test]
     fn test_missing_patch() {
         let cursor = Cursor::new(Vec::new());
-        let mut patch_file = TensorPatchFile::create(
-            cursor,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        ).unwrap();
+        let mut patch_file =
+            TensorPatchFile::create(cursor, "origin123".to_string(), "dest456".to_string())
+                .unwrap();
 
         let result = patch_file.read_patch("nonexistent");
         assert!(result.is_err());
@@ -927,31 +1022,30 @@ mod memory_mapping_tests {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("test.patch");
         let file = File::create(&file_path).unwrap();
-        
+
         // Create initial patch file
-        let mut patch_file = TensorPatchFile::create(
-            file,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        ).unwrap();
+        let mut patch_file =
+            TensorPatchFile::create(file, "origin123".to_string(), "dest456".to_string()).unwrap();
 
         // Write data atomically
         let (patch, data) = create_test_patch();
         let data_copy = data.clone();
-        patch_file.write_patch_atomic_with_path(&file_path, "layer1", patch, &data).unwrap();
+        patch_file
+            .write_patch_atomic_with_path(&file_path, "layer1", patch, &data)
+            .unwrap();
 
         // Close the in-memory handle
         drop(patch_file);
-        
+
         // Reopen file for reading with proper permissions
         let file = File::options()
             .read(true)
             .write(true)
             .open(&file_path)
             .unwrap();
-        
+
         let mut patch_file = TensorPatchFile::open(file).unwrap();
-        
+
         // Test memory mapping
         #[cfg(any(unix, windows))]
         {
@@ -969,11 +1063,8 @@ mod memory_mapping_tests {
         let file = File::create(&file_path).unwrap();
 
         // Start with a patch file and populate many entries using the non-atomic writer
-        let mut patch_file = TensorPatchFile::create(
-            file,
-            "origin123".to_string(),
-            "dest456".to_string(),
-        ).unwrap();
+        let mut patch_file =
+            TensorPatchFile::create(file, "origin123".to_string(), "dest456".to_string()).unwrap();
 
         // Create many small patches to grow metadata
         for i in 0..500 {
@@ -994,11 +1085,17 @@ mod memory_mapping_tests {
         let (new_patch, new_data) = create_test_patch();
         let new_data_copy = new_data.clone();
         // Determine path and reopen file handle for file-backed atomic write
-        let file = File::options().read(true).write(true).open(&file_path).unwrap();
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(&file_path)
+            .unwrap();
         let mut file_backed = TensorPatchFile::open(file).unwrap();
 
         // Invoke atomic write; this should validate metadata and perform atomic replace
-        assert!(file_backed.write_patch_atomic_with_path(&file_path, "atomic_new", new_patch, &new_data).is_ok());
+        assert!(file_backed
+            .write_patch_atomic_with_path(&file_path, "atomic_new", new_patch, &new_data)
+            .is_ok());
 
         // Re-open and ensure we can read the newly added patch
         let file = File::open(&file_path).unwrap();

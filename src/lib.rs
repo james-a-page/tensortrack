@@ -1,10 +1,10 @@
 use pyo3::prelude::*;
 
-pub mod diff;
-pub mod tensor_patch;
 pub mod compression;
-pub mod verification;
+pub mod diff;
 mod python;
+pub mod tensor_patch;
+pub mod verification;
 
 /// Main Python module
 #[pymodule]

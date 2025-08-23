@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "tensortracker"
-version = "0.1.1-dev-10"
+version = "0.1.1-dev-11"
 description = "Diff and patch safetensors models"
 requires-python = ">=3.12"
 classifiers = [
