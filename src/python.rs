@@ -37,18 +37,13 @@ fn dtype_to_str(d: &Dtype) -> &'static str {
 
 #[pyfunction]
 pub fn resolve_diff(path_origin: String, path_dest: String) -> PyResult<TensorDiff> {
-    let origin_file = std::fs::read(path_origin).map_err(|e| exceptions::PyIOError::new_err(format!("read origin error: {}", e)))?;
-    let origin_res = SafeTensors::deserialize(&origin_file);
+    let origin_bytes = read_bytes_from_path(&path_origin)?;
+    let dest_bytes = read_bytes_from_path(&path_dest)?;
 
-    let dest_file = std::fs::read(path_dest).map_err(|e| exceptions::PyIOError::new_err(format!("read dest error: {}", e)))?;
-    let dest_res = SafeTensors::deserialize(&dest_file);
+    let origin = SafeTensors::deserialize(&origin_bytes).map_err(|e| exceptions::PyRuntimeError::new_err(format!("origin deserialize: {}", e)))?;
+    let dest = SafeTensors::deserialize(&dest_bytes).map_err(|e| exceptions::PyRuntimeError::new_err(format!("dest deserialize: {}", e)))?;
 
-    if let (Ok(origin), Ok(dest)) = (origin_res, dest_res) {
-        diff::resolve_diff(origin, dest)
-            .map_err(|e| exceptions::PyRuntimeError::new_err(format!("diff error: {}", e)))
-    } else {
-        Err(io::FileNotFoundError::new_err("issue reading safe tensor files"))
-    }
+    diff::resolve_diff(origin, dest).map_err(|e| exceptions::PyRuntimeError::new_err(format!("diff error: {}", e)))
 }
 
 #[pyfunction]
@@ -73,6 +68,7 @@ pub fn write_patch_atomic(path: String, name: String, dtype: String, shape: Vec<
         data_offset: 0,
         data_len: data.len() as u64,
         is_delta,
+    compression: None,
     };
 
     tpf.write_patch_atomic_with_path(p, &name, patch, &data)
@@ -262,6 +258,23 @@ pub fn apply_patch_from_bytes(origin_path: String, patch_bytes: Vec<u8>) -> PyRe
         out.push((name, dtype_to_str(&dtype).to_string(), shape, data));
     }
     Ok(out)
+}
+
+// Helper: read file path into bytes vec.
+fn read_bytes_from_path(path: &str) -> PyResult<Vec<u8>> {
+    let bytes = std::fs::read(path).map_err(|e| exceptions::PyIOError::new_err(format!("read file error: {}", e)))?;
+    Ok(bytes)
+}
+
+// Helper: build a tensors map from a SafeTensors object
+fn build_tensors_map(origin: &SafeTensors) -> std::collections::HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> {
+    let mut tensors: std::collections::HashMap<String, (Dtype, Vec<usize>, Vec<u8>)> = std::collections::HashMap::new();
+    for name in origin.names() {
+        if let Ok(view) = origin.tensor(name) {
+            tensors.insert(name.clone(), (view.dtype(), view.shape().to_vec(), view.data().to_vec()));
+        }
+    }
+    tensors
 }
 
 pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

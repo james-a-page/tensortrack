@@ -4,9 +4,9 @@ build-backend = "maturin"
 
 [project]
 name = "tensortracker"
-version = "0.1.1-dev-02"
+version = "0.1.1-dev-03"
 description = "Diff and patch safetensors models"
-requires-python = ">=3.8"
+requires-python = ">=3.12"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.8",
@@ -19,12 +19,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "matplotlib>=3.7.5",
     "maturin>=1.9.2",
-    "pandas>=2.0.3",
     "pytest>=8.3.5",
     "safetensors>=0.5.3",
-    "torchvision>=0.20.1",
 ]
 
 [tool.maturin]
@@ -35,4 +32,10 @@ dev = [
     "ipykernel>=6.29.5",
     "numpy>=1.24.4",
     "torch>=2.5.1",
+    "scipy>=1.16.1",
+    "torch>=2.8.0",
+    "torchvision>=0.20.1",
+    "pandas>=2.0.3",
+    "matplotlib>=3.7.5",
+
 ]

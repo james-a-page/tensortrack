@@ -39,6 +39,7 @@ pub struct TensorPatch {
     pub data_offset: u64,
     pub data_len: u64,
     pub is_delta: bool,
+    pub compression: Option<String>,
 }
 
 /// Main struct for handling tensor patch files
@@ -187,19 +188,49 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Patch not found"))?;
         
         // If memory mapped, use mmap
+        let mut raw_data: Vec<u8>;
         if let Some(mmap) = &self.mmap {
             let start = patch.data_offset as usize;
             let end = start + patch.data_len as usize;
-            let data = mmap[start..end].to_vec();
-            return Ok((patch.clone(), data));
+            raw_data = mmap[start..end].to_vec();
+        } else {
+            // Otherwise read from file
+            self.file.seek(SeekFrom::Start(patch.data_offset))?;
+            raw_data = vec![0u8; patch.data_len as usize];
+            self.file.read_exact(&mut raw_data)?;
         }
-        
-        // Otherwise read from file
-        self.file.seek(SeekFrom::Start(patch.data_offset))?;
-        let mut data = vec![0u8; patch.data_len as usize];
-        self.file.read_exact(&mut data)?;
-        
-        Ok((patch.clone(), data))
+
+        // Handle decompression if recorded
+        if let Some(method) = &patch.compression {
+            match method.as_str() {
+                "zstd" => {
+                    // We don't store original size in header currently; attempt to
+                    // decompress with a guess by letting the library grow buffer.
+                    // Use the decompress helper which expects original size: when
+                    // unknown, try a naive doubling approach.
+                    let out = Vec::<u8>::with_capacity(patch.data_len as usize * 4);
+                    // Try decompressor convenience API
+                    match crate::compression::decompress_data(&raw_data, out.capacity()) {
+                        Ok(d) => return Ok((patch.clone(), d)),
+                        Err(_) => {
+                            // Fallback: try increasing capacity and retry a couple of times
+                            let mut cap = patch.data_len as usize * 4;
+                            for _ in 0..4 {
+                                cap *= 2;
+                                if let Ok(d2) = crate::compression::decompress_data(&raw_data, cap) {
+                                    return Ok((patch.clone(), d2));
+                                }
+                            }
+                            return Err(io::Error::new(io::ErrorKind::InvalidData, "failed to decompress zstd payload"));
+                        }
+                    }
+                }
+                other => {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unknown compression method: {}", other)));
+                }
+            }
+        }
+        Ok((patch.clone(), raw_data))
     }
 
     /// Get the header information
@@ -405,6 +436,7 @@ mod header_tests {
             data_offset: 0,
             data_len: data.len() as u64,
             is_delta: true,
+            compression: None,
         };
 
         // Write patch
@@ -456,6 +488,7 @@ mod patch_file_tests {
             data_offset: 0,
             data_len: 16,
             is_delta: true,
+            compression: None,
         };
         let data = vec![0f32, 1.0, 2.0, 3.0]
             .into_iter()
@@ -468,11 +501,11 @@ mod patch_file_tests {
     fn test_write_and_read_multiple_patches() {
         // Construct a patch file buffer containing two patches and open it with TensorPatchFile::open
         let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
-        let p1 = TensorPatch { dtype: Dtype::F32, shape: vec![2,2], data_offset:0, data_len: 16, is_delta: true };
+    let p1 = TensorPatch { dtype: Dtype::F32, shape: vec![2,2], data_offset:0, data_len: 16, is_delta: true, compression: None };
         let data1 = vec![1u8; 16];
         patch_map.insert("weights".to_string(), p1.clone());
 
-        let p2 = TensorPatch { dtype: Dtype::I32, shape: vec![1,3], data_offset:0, data_len: 12, is_delta: true };
+    let p2 = TensorPatch { dtype: Dtype::I32, shape: vec![1,3], data_offset:0, data_len: 12, is_delta: true, compression: None };
         let data2 = vec![2u8; 12];
         patch_map.insert("bias".to_string(), p2.clone());
 
@@ -536,9 +569,9 @@ mod patch_file_tests {
         assert!(names.contains(&"bias".to_string()));
 
         let all = reopened.read_all_patches().unwrap();
-        let (rp1, rd1) = &all["weights"];
+    let (_rp1, rd1) = &all["weights"];
         assert_eq!(rd1, &data1);
-        let (rp2, rd2) = &all["bias"];
+    let (_rp2, rd2) = &all["bias"];
         assert_eq!(rd2, &data2);
     }
 
@@ -546,7 +579,7 @@ mod patch_file_tests {
     fn test_inspect_and_read_all_roundtrip() {
         // Build a patch file buffer with one small patch and inspect it
         let mut patch_map: HashMap<String, TensorPatch> = HashMap::new();
-        let p = TensorPatch { dtype: Dtype::U8, shape: vec![4], data_offset:0, data_len: 4, is_delta: true };
+    let p = TensorPatch { dtype: Dtype::U8, shape: vec![4], data_offset:0, data_len: 4, is_delta: true, compression: None };
         let data = vec![9u8; 4];
         patch_map.insert("small".to_string(), p.clone());
 
@@ -699,6 +732,7 @@ mod memory_mapping_tests {
             data_offset: 0,
             data_len: 16,
             is_delta: true,
+            compression: None,
         };
         let data = vec![0f32, 1.0, 2.0, 3.0]
             .into_iter()
@@ -769,6 +803,7 @@ mod memory_mapping_tests {
                 data_offset: 0,
                 data_len: 4,
                 is_delta: false,
+                compression: None,
             };
             let data = vec![0u8; 4];
             patch_file.write_patch(&name, small_patch, &data).unwrap();

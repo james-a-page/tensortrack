@@ -146,18 +146,29 @@ pub fn resolve_diff_and_write_patch(origin: SafeTensors, dest: SafeTensors, out_
     let file = File::create(out_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("failed to create patch file: {}", e)))?;
     let mut tpf = TensorPatchFile::create(file, origin_hash, dest_hash).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("failed to create TensorPatchFile: {}", e)))?;
 
-    // For each change, write a patch entry using the destination tensor bytes
-    for (name, delta) in changes.iter() {
+    // For each change, write a patch entry using the destination tensor bytes.
+    // Try a simple compression strategy and record the chosen method in the
+    // TensorPatch so reads can automatically decompress.
+    for (name, _delta) in changes.iter() {
         if let Ok(dest_tensor) = dest.tensor(name) {
             let data = dest_tensor.data().to_vec();
+            // Choose best compression
+            let is_fp16 = matches!(dest_tensor.dtype(), Dtype::F16);
+            let (method_opt, payload) = match compression::choose_best_compression(&data, is_fp16) {
+                Ok(pair) => pair,
+                Err(_) => (None, data.clone()),
+            };
+
             let patch = TensorPatch {
                 dtype: dest_tensor.dtype(),
                 shape: dest_tensor.shape().to_vec(),
                 data_offset: 0,
-                data_len: data.len() as u64,
+                data_len: payload.len() as u64,
                 is_delta: true,
+                compression: method_opt.clone(),
             };
-            tpf.write_patch(name, patch, &data).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("failed to write patch for {}: {}", name, e)))?;
+
+            tpf.write_patch(name, patch, &payload).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("failed to write patch for {}: {}", name, e)))?;
         }
     }
 

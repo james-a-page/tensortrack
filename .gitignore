@@ -1,6 +1,11 @@
-misc-testing/*
+misc
 .venv
 target
 prompt
 benchmarks
-.*
+.github/instructions
+.gitignore
+*.safetensors
+*.gz
+*.tpatch
+.vscode
