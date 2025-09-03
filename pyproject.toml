@@ -15,10 +15,19 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Version Control",
 ]
-dependencies = ["maturin>=1.9.2", "pytest>=8.3.5", "safetensors>=0.5.3"]
+dependencies = [
+    "maturin>=1.9.2",
+    "pyright>=1.1.404",
+    "pytest>=8.3.5",
+    "safetensors>=0.5.3",
+]
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
 
 [dependency-groups]
 dev = [
