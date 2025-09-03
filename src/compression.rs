@@ -107,15 +107,12 @@ pub fn evaluate_payload_candidates(
         }
 
         // try zstd
-        match compress_data(&bytes, optimal_compression_level(bytes.len(), is_fp16)) {
-            Ok(comp) => {
-                if comp.len() < best_size {
-                    best_size = comp.len();
-                    best_payload = comp;
-                    best_label = Some(format!("{}_zstd", label));
-                }
+        if let Ok(comp) = compress_data(&bytes, optimal_compression_level(bytes.len(), is_fp16)) {
+            if comp.len() < best_size {
+                best_size = comp.len();
+                best_payload = comp;
+                best_label = Some(format!("{}_zstd", label));
             }
-            Err(_) => {}
         }
     }
 
@@ -125,7 +122,7 @@ pub fn evaluate_payload_candidates(
 /// Compresses data using zstd compression
 pub fn compress_data(data: &[u8], level: i32) -> io::Result<Vec<u8>> {
     let mut compressor = Compressor::new(level)?;
-    compressor.compress(data).map_err(|e| io::Error::other(e))
+    compressor.compress(data).map_err(io::Error::other)
 }
 
 /// Decompresses zstd compressed data
@@ -133,7 +130,7 @@ pub fn decompress_data(compressed: &[u8], original_size: usize) -> io::Result<Ve
     let mut decompressor = Decompressor::new()?;
     decompressor
         .decompress(compressed, original_size)
-        .map_err(|e| io::Error::other(e))
+        .map_err(io::Error::other)
 }
 
 /// Calculates the optimal compression level based on tensor size and type
@@ -223,7 +220,7 @@ pub fn apply_quant_res8(origin: &[u8], payload: &[u8], dtype: Dtype) -> Option<V
     let scale = f32::from_le_bytes(payload[0..4].try_into().ok()?);
     match dtype {
         Dtype::F32 => {
-            let n = (payload.len() - 4) as usize;
+            let n = (payload.len() - 4);
             if origin.len() != n * 4 {
                 return None;
             }

@@ -276,10 +276,10 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
                 {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(
+                Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "failed to apply residual payload",
-                ));
+                ))
             }
             "quant_res8" => {
                 let origin = origin_bytes_opt.ok_or_else(|| {
@@ -293,10 +293,10 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
                 {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(
+                Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "failed to apply quantized payload",
-                ));
+                ))
             }
             "sparse" => {
                 let origin = origin_bytes_opt.ok_or_else(|| {
@@ -308,14 +308,14 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
                 if let Some(out) = crate::compression::apply_sparse_bytes(origin, &payload) {
                     return Ok((patch, out));
                 }
-                return Err(io::Error::new(
+                Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "failed to apply sparse payload",
-                ));
+                ))
             }
             _ => {
                 // For any other label, return payload as-is (includes raw)
-                return Ok((patch, payload));
+                Ok((patch, payload))
             }
         }
     }

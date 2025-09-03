@@ -109,14 +109,12 @@ pub fn resolve_diff_and_write_patch(
 
     // Create the patch file on disk
     let file = File::create(out_path).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::Other,
+        std::io::Error::other(
             format!("failed to create patch file: {}", e),
         )
     })?;
     let mut tpf = TensorPatchFile::create(file, origin_hash, dest_hash).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::Other,
+        std::io::Error::other(
             format!("failed to create TensorPatchFile: {}", e),
         )
     })?;
@@ -133,19 +131,18 @@ pub fn resolve_diff_and_write_patch(
 
             // TODO: tidy this up and simplify gpts logic :/
             // If origin has tensor, try residuals for floating types
-            if let Ok(origin_tensor) = origin.tensor(name) {
-                if let Some(res_bytes) = compression::compute_residual_bytes(
+            if let Ok(origin_tensor) = origin.tensor(name)
+                && let Some(res_bytes) = compression::compute_residual_bytes(
                     origin_tensor.data(),
                     &data,
                     dest_tensor.dtype(),
                 ) {
                     candidates.push(("residual".to_string(), res_bytes.clone()));
                     // quantize residuals (potentially lossy) only when caller allows lossy compression
-                    if allow_lossy {
-                        if let Some(q) = compression::quantize_residual_int8(&res_bytes) {
+                    if allow_lossy
+                        && let Some(q) = compression::quantize_residual_int8(&res_bytes) {
                             candidates.push(("quant_res8".to_string(), q));
                         }
-                    }
                     // sparse encoding: encode only changed elements (lossless)
                     if let Some(s) = compression::compute_sparse_bytes(
                         origin_tensor.data(),
@@ -155,7 +152,6 @@ pub fn resolve_diff_and_write_patch(
                         candidates.push(("sparse".to_string(), s));
                     }
                 }
-            }
 
             // Evaluate payloads (raw, residual, quantized) and their compressed forms
             let is_fp16 = matches!(dest_tensor.dtype(), Dtype::F16);
@@ -175,8 +171,7 @@ pub fn resolve_diff_and_write_patch(
             };
 
             tpf.write_patch(name, patch, &payload).map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                std::io::Error::other(
                     format!("failed to write patch for {}: {}", name, e),
                 )
             })?;
