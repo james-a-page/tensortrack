@@ -2,7 +2,7 @@ misc
 .venv
 target
 prompt
-benchmarks
+scripts/benchmarks/results
 .github/instructions
 .gitignore
 *.safetensors

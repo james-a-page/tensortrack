@@ -23,8 +23,14 @@ fn dtype_to_str(d: &Dtype) -> &'static str {
     match d {
         Dtype::F32 => "F32",
         Dtype::F64 => "F64",
+        Dtype::F16 => "F16",
         Dtype::I32 => "I32",
         Dtype::I64 => "I64",
+        Dtype::I8 => "I8",
+        Dtype::U32 => "U32",
+        Dtype::U64 => "U64",
+        Dtype::U16 => "U16",
+        Dtype::I16 => "I16",
         Dtype::U8 => "U8",
         _ => "UNKNOWN",
     }

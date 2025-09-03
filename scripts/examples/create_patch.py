@@ -173,72 +173,59 @@ def main():
             reconstructed = tt.apply_patch_from_files(str(src_file), str(out_file))
             print(f"  Applied patch, got {len(reconstructed)} reconstructed tensors")
 
-            # Count data type inferences for summary
-            dtype_counts = {'float16': 0, 'float32': 0, 'float64': 0, 'uint8': 0, 'unknown': 0}
+            # Count data types from actual API response
+            dtype_counts = {}
 
             # Convert reconstructed data to dictionary format
             reconstructed_dict = {}
 
             for name, dtype_str, shape, data_bytes in reconstructed:
-                # Handle the data format issues we discovered:
-                # 1. dtype_str is "UNKNOWN" - we need to infer the actual type
-                # 2. Data appears to be in float16 format for most tensors
+                # Map dtype string to numpy dtype
+                dtype_map = {
+                    "F32": np.float32,
+                    "F64": np.float64,
+                    "F16": np.float16,
+                    "I32": np.int32,
+                    "I64": np.int64,
+                    "I8": np.int8,
+                    "U32": np.uint32,
+                    "U64": np.uint64,
+                    "U16": np.uint16,
+                    "I16": np.int16,
+                    "U8": np.uint8,
+                }
 
-                data_size = len(data_bytes)
-                expected_elements = np.prod(shape)
-
-                # Try to infer the actual dtype from the data size
-                if data_size == expected_elements * 4:
-                    # 4 bytes per element = float32
-                    inferred_dtype = np.float32
-                    dtype_counts['float32'] += 1
-                elif data_size == expected_elements * 2:
-                    # 2 bytes per element = float16
-                    inferred_dtype = np.float16
-                    dtype_counts['float16'] += 1
-                elif data_size == expected_elements * 8:
-                    # 8 bytes per element = float64
-                    inferred_dtype = np.float64
-                    dtype_counts['float64'] += 1
-                elif data_size == expected_elements * 1:
-                    # 1 byte per element = uint8
-                    inferred_dtype = np.uint8
-                    dtype_counts['uint8'] += 1
+                if dtype_str in dtype_map:
+                    np_dtype = dtype_map[dtype_str]
+                    dtype_counts[dtype_str] = dtype_counts.get(dtype_str, 0) + 1
                 else:
-                    # Default fallback - assume float32 and handle errors
-                    print(f"  WARNING: Cannot infer dtype for '{name}' - data_size={data_size}, expected_elements={expected_elements}")
-                    inferred_dtype = np.float32
-                    dtype_counts['unknown'] += 1
+                    print(f"  WARNING: Unknown dtype '{dtype_str}' for tensor '{name}'")
+                    np_dtype = np.float32  # fallback
+                    dtype_counts['UNKNOWN'] = dtype_counts.get('UNKNOWN', 0) + 1
 
                 try:
-                    # Load the data with inferred dtype
-                    array = np.frombuffer(bytes(data_bytes), dtype=inferred_dtype).reshape(shape)
+                    # Load the data with the correct dtype
+                    array = np.frombuffer(bytes(data_bytes), dtype=np_dtype).reshape(shape)
 
-                    # If we loaded as float16 but need float32 for comparison, convert
-                    if inferred_dtype == np.float16:
-                        array = array.astype(np.float32)
-
+                    # Keep the original dtype for proper comparison
                     reconstructed_dict[name] = array
 
                 except ValueError as e:
                     print(f"  ERROR: Cannot reshape tensor '{name}': {e}")
-                    print(f"    Data size: {data_size}, Expected shape: {shape}, Inferred dtype: {inferred_dtype}")
+                    print(f"    Data size: {len(data_bytes)}, Expected shape: {shape}, Dtype: {dtype_str}")
                     # Try as flat array
                     try:
-                        array = np.frombuffer(bytes(data_bytes), dtype=inferred_dtype)
-                        if inferred_dtype == np.float16:
-                            array = array.astype(np.float32)
+                        array = np.frombuffer(bytes(data_bytes), dtype=np_dtype)
                         reconstructed_dict[name] = array
                         print(f"    Using flat array with {len(array)} elements instead")
                     except Exception as e2:
                         print(f"    Failed to create flat array: {e2}")
                         continue
 
-            # Print dtype inference summary
-            print(f"  Data type inference summary:")
+            # Print dtype summary
+            print(f"  Data type summary:")
             for dtype, count in dtype_counts.items():
-                if count > 0:
-                    print(f"    {dtype}: {count} tensors")
+                print(f"    {dtype}: {count} tensors")
 
             # Validate tensor-by-tensor comparison
             validation_success = validate_reconstruction(dest_tensors, reconstructed_dict, args.allow_loss)
