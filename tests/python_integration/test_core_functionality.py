@@ -184,9 +184,8 @@ class TestCoreFunctionality:
         reconstructed_array = np.frombuffer(bytes(data_bytes), dtype=np.int32)
         assert tensors_equal(reconstructed_array, dest_data["ints"])
 
-    def test_multi_tensor_known_limitation(self, tmp_path):
-        """Test multi-tensor patching - documents known limitation."""
-        # This test documents a known issue with multi-tensor patches
+    def test_multi_tensor_reconstruction(self, tmp_path):
+        """Test multi-tensor patching - now working correctly after bug fix."""
         origin_data = {
             "tensor1": np.array([1.0, 2.0], dtype=np.float32),
             "tensor2": np.array([10.0, 20.0], dtype=np.float32)
@@ -206,8 +205,7 @@ class TestCoreFunctionality:
         patch = tt.create_patch(origin_path, dest_path)
         reconstructed = tt.apply_patch_from_bytes(origin_path, patch.to_bytes())
 
-        # Currently this has issues with tensor ordering/reconstruction
-        # This test documents the current behavior rather than expected behavior
+        # Multi-tensor reconstruction should now work correctly
         assert len(reconstructed) == 2
 
         # Convert to dict for easier checking
@@ -216,15 +214,10 @@ class TestCoreFunctionality:
             array = np.frombuffer(bytes(data_bytes), dtype=np.float32)
             reconstructed_dict[name] = array
 
-        # Note: This test may fail due to known multi-tensor reconstruction issues
-        # It serves to document the limitation and can be updated when fixed
-        try:
-            assert tensors_equal(reconstructed_dict["tensor1"], dest_data["tensor1"])
-            assert tensors_equal(reconstructed_dict["tensor2"], dest_data["tensor2"])
-            print("Multi-tensor reconstruction working correctly!")
-        except AssertionError:
-            # Document the known limitation
-            pytest.skip("Known limitation: Multi-tensor patches may have reconstruction issues")
+        # Both tensors should reconstruct correctly
+        assert tensors_equal(reconstructed_dict["tensor1"], dest_data["tensor1"])
+        assert tensors_equal(reconstructed_dict["tensor2"], dest_data["tensor2"])
+        print("✓ Multi-tensor reconstruction working correctly!")
 
 
 @pytest.mark.skipif(not HAS_SAFETENSORS, reason="safetensors not available")

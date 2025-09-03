@@ -69,6 +69,8 @@ pub struct TensorPatchFile<T: Read + Write + Seek> {
     file: T,
     header: PatchHeader,
     patch_map: std::collections::HashMap<String, TensorPatch>,
+    // Store patch data during accumulation phase
+    patch_data: std::collections::HashMap<String, Vec<u8>>,
     #[cfg(any(unix, windows))]
     mmap: Option<MmapMut>,
 }
@@ -92,6 +94,7 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             file,
             header,
             patch_map: HashMap::new(),
+            patch_data: HashMap::new(),
             #[cfg(any(unix, windows))]
             mmap: None,
         })
@@ -133,6 +136,7 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             file,
             header,
             patch_map,
+            patch_data: HashMap::new(),
             mmap: None,
         })
     }
@@ -144,69 +148,82 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
         mut patch: TensorPatch,
         data: &[u8],
     ) -> io::Result<()> {
-        // We need to determine the final header and metadata sizes before writing
-        // There's a small dependency cycle: the header contains metadata_len and
-        // data_offset, while the metadata contains the patch.data_offset value.
-        // Iterate a few times until the sizes converge.
-
-        // Insert the patch into the map with a placeholder offset/length
-        patch.data_offset = 0;
+        // Set data length
         patch.data_len = data.len() as u64;
+
+        // Store patch metadata and data for later writing
         self.patch_map.insert(name.to_string(), patch);
+        self.patch_data.insert(name.to_string(), data.to_vec());
 
+        // Write complete file with all accumulated patches
+        self.write_complete_file()
+    }
+
+    /// Write the complete file with all accumulated patches and proper sequential offsets
+    fn write_complete_file(&mut self) -> io::Result<()> {
         let mut last_header_len = 0usize;
-        let mut header_json: Vec<u8>;
-        let mut metadata_json: Vec<u8>;
-        let mut data_offset: u64 = 0;
+        let mut header_json: Vec<u8> = Vec::new();
+        let mut metadata_json: Vec<u8> = Vec::new();
 
-        for _ in 0..8 {
-            // (re)serialize metadata and update header.metadata_len
-            metadata_json = serde_json::to_vec(&self.patch_map)?;
-            self.header.metadata_len = metadata_json.len() as u64;
-
-            // Temporarily set header.data_offset to where data would end for sizing
-            // (data will start after the header bytes)
+        for _ in 0..16 {
+            // Calculate header size to determine data start position
             header_json = serde_json::to_vec(&self.header)?;
             let header_size = 4 + 8 + header_json.len() as u64; // magic + len + header
-            data_offset = header_size;
 
-            // Update the specific patch's data_offset to the computed value
-            if let Some(p) = self.patch_map.get_mut(name) {
-                p.data_offset = data_offset;
+            // Assign sequential offsets to all patches in deterministic order
+            let mut current_offset = header_size;
+            let mut keys: Vec<String> = self.patch_map.keys().cloned().collect();
+            keys.sort();
+
+            for key in &keys {
+                if let Some(patch) = self.patch_map.get_mut(key) {
+                    patch.data_offset = current_offset;
+                    current_offset += patch.data_len;
+                }
             }
 
-            // Now that we've updated the patch offsets, recompute metadata/header
+            // Update header with total data region end position
+            self.header.data_offset = current_offset;
+
+            // Serialize metadata with updated offsets
             metadata_json = serde_json::to_vec(&self.patch_map)?;
             self.header.metadata_len = metadata_json.len() as u64;
-            // header.data_offset is the end of the data region (data start + data len)
-            self.header.data_offset = data_offset + data.len() as u64;
+
+            // Recompute header
             header_json = serde_json::to_vec(&self.header)?;
 
-            // If header length stabilized, break early
+            // Check for convergence
             if header_json.len() == last_header_len {
                 break;
             }
             last_header_len = header_json.len();
         }
 
-        // Final serialized forms
+        // Final serialization after convergence
         header_json = serde_json::to_vec(&self.header)?;
         metadata_json = serde_json::to_vec(&self.patch_map)?;
 
-        // Write complete file
+        // Write the complete file
         self.file.seek(SeekFrom::Start(0))?;
+        // Note: We overwrite from the beginning but don't truncate since T doesn't guarantee SetLen
 
-        // Write header section
+        // Write header
         self.file.write_all(MAGIC_NUMBER)?;
         let header_len = header_json.len() as u64;
         self.file.write_all(&header_len.to_le_bytes())?;
         self.file.write_all(&header_json)?;
 
-        // Write data at the calculated offset
-        self.file.seek(SeekFrom::Start(data_offset))?;
-        self.file.write_all(data)?;
+        // Write all patch data in deterministic order
+        let mut keys: Vec<String> = self.patch_map.keys().cloned().collect();
+        keys.sort();
 
-        // Write metadata immediately after data
+        for key in &keys {
+            if let Some(data) = self.patch_data.get(key) {
+                self.file.write_all(data)?;
+            }
+        }
+
+        // Write metadata
         self.file.write_all(&metadata_json)?;
 
         Ok(())
