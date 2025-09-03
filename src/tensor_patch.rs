@@ -305,9 +305,7 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
                         "origin bytes required for sparse payload",
                     )
                 })?;
-                if let Some(out) =
-                    crate::compression::apply_sparse_bytes(origin, &payload, patch.dtype)
-                {
+                if let Some(out) = crate::compression::apply_sparse_bytes(origin, &payload) {
                     return Ok((patch, out));
                 }
                 return Err(io::Error::new(
@@ -1093,9 +1091,11 @@ mod memory_mapping_tests {
         let mut file_backed = TensorPatchFile::open(file).unwrap();
 
         // Invoke atomic write; this should validate metadata and perform atomic replace
-        assert!(file_backed
-            .write_patch_atomic_with_path(&file_path, "atomic_new", new_patch, &new_data)
-            .is_ok());
+        assert!(
+            file_backed
+                .write_patch_atomic_with_path(&file_path, "atomic_new", new_patch, &new_data)
+                .is_ok()
+        );
 
         // Re-open and ensure we can read the newly added patch
         let file = File::open(&file_path).unwrap();

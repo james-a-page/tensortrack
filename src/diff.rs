@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use safetensors::{tensor::TensorView, Dtype, SafeTensors};
+use safetensors::{Dtype, SafeTensors};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs::File, path::Path, time::SystemTime};
 
@@ -9,12 +9,10 @@ mod io {
 
 use crate::compression;
 use crate::tensor_patch::{TensorPatch, TensorPatchFile};
-use crate::verification;
 
 #[pyclass]
 #[derive(Debug, Clone)]
 pub struct TensorDelta {
-    pub(crate) dtype: Dtype,
     #[pyo3(get, set)]
     pub shape: Vec<usize>,
     #[pyo3(get, set)]
@@ -49,55 +47,7 @@ fn calculate_tensor_hash(tensor: &SafeTensors) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-pub fn resolve_diff(origin: SafeTensors, dest: SafeTensors) -> Result<TensorDiff, PyErr> {
-    let mut changes = HashMap::new();
-    let origin_names: Vec<&String> = origin.names();
-    let dest_names: Vec<&String> = dest.names();
-
-    // Check for changes in existing tensors
-    for name in origin_names.iter() {
-        if dest_names.contains(name) {
-            let origin_tensor = origin.tensor(name).unwrap();
-            let dest_tensor = dest.tensor(name).unwrap();
-
-            if origin_tensor.data() != dest_tensor.data() {
-                changes.insert(
-                    name.to_string(),
-                    TensorDelta {
-                        dtype: dest_tensor.dtype(),
-                        shape: dest_tensor.shape().to_vec(),
-                        data: dest_tensor.data().to_vec(),
-                        compressed: false,
-                    },
-                );
-            }
-        }
-    }
-
-    // Check for new tensors in dest
-    for name in dest_names.iter() {
-        if !origin_names.contains(name) {
-            let dest_tensor = dest.tensor(name).unwrap();
-            changes.insert(
-                name.to_string(),
-                TensorDelta {
-                    dtype: dest_tensor.dtype(),
-                    shape: dest_tensor.shape().to_vec(),
-                    data: dest_tensor.data().to_vec(),
-                    compressed: false,
-                },
-            );
-        }
-    }
-
-    Ok(TensorDiff {
-        timestamp: SystemTime::now(),
-        changes,
-        origin_hash: calculate_tensor_hash(&origin),
-        dest_hash: calculate_tensor_hash(&dest),
-        metadata: HashMap::new(),
-    })
-}
+// TODO: this is messy and does a lot - need to refine
 
 /// Compute the diff between two SafeTensors and write a patch file representing
 /// the changes to `out_path`. Returns the same TensorDiff as `resolve_diff`.
@@ -122,7 +72,6 @@ pub fn resolve_diff_and_write_patch(
                 changes.insert(
                     name.to_string(),
                     TensorDelta {
-                        dtype: dest_tensor.dtype(),
                         shape: dest_tensor.shape().to_vec(),
                         data: dest_tensor.data().to_vec(),
                         compressed: false,
@@ -139,7 +88,6 @@ pub fn resolve_diff_and_write_patch(
             changes.insert(
                 name.to_string(),
                 TensorDelta {
-                    dtype: dest_tensor.dtype(),
                     shape: dest_tensor.shape().to_vec(),
                     data: dest_tensor.data().to_vec(),
                     compressed: false,
@@ -183,6 +131,7 @@ pub fn resolve_diff_and_write_patch(
             // raw destination payload
             candidates.push(("raw".to_string(), data.clone()));
 
+            // TODO: tidy this up and simplify gpts logic :/
             // If origin has tensor, try residuals for floating types
             if let Ok(origin_tensor) = origin.tensor(name) {
                 if let Some(res_bytes) = compression::compute_residual_bytes(
@@ -191,7 +140,7 @@ pub fn resolve_diff_and_write_patch(
                     dest_tensor.dtype(),
                 ) {
                     candidates.push(("residual".to_string(), res_bytes.clone()));
-                    // quantize residuals (lossy) only when caller allows lossy compression
+                    // quantize residuals (potentially lossy) only when caller allows lossy compression
                     if allow_lossy {
                         if let Some(q) = compression::quantize_residual_int8(&res_bytes) {
                             candidates.push(("quant_res8".to_string(), q));

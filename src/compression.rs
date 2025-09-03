@@ -247,7 +247,7 @@ pub fn apply_quant_res8(origin: &[u8], payload: &[u8], dtype: Dtype) -> Option<V
 
 /// Decode sparse payload format and apply to origin to reconstruct dest.
 /// Format: [elem_size:u8][n_changes:u32 LE][ repeated: index:u32 LE | value:elem_size bytes ]
-pub fn apply_sparse_bytes(origin: &[u8], sparse: &[u8], dtype: Dtype) -> Option<Vec<u8>> {
+pub fn apply_sparse_bytes(origin: &[u8], sparse: &[u8]) -> Option<Vec<u8>> {
     if sparse.len() < 5 {
         return None;
     }

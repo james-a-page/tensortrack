@@ -2,7 +2,7 @@ use pyo3::{exceptions, prelude::*};
 use safetensors::SafeTensors;
 
 use crate::diff::{self, TensorDiff};
-use crate::tensor_patch::{TensorPatch, TensorPatchFile};
+use crate::tensor_patch::TensorPatchFile;
 use safetensors::Dtype;
 use std::fs::File;
 use std::io::Cursor;
@@ -11,20 +11,6 @@ use tempfile::NamedTempFile;
 
 mod io {
     pyo3::import_exception!(io, FileNotFoundError);
-}
-
-fn str_to_dtype(s: &str) -> PyResult<Dtype> {
-    match s.to_uppercase().as_str() {
-        "F32" => Ok(Dtype::F32),
-        "F64" => Ok(Dtype::F64),
-        "I32" => Ok(Dtype::I32),
-        "I64" => Ok(Dtype::I64),
-        "U8" => Ok(Dtype::U8),
-        other => Err(exceptions::PyValueError::new_err(format!(
-            "Unknown dtype: {}",
-            other
-        ))),
-    }
 }
 
 fn dtype_to_str(d: &Dtype) -> &'static str {
@@ -66,30 +52,6 @@ impl Patch {
     }
 }
 
-/// Compute a tensor-level diff between two safetensors files.
-///
-/// Parameters
-/// - path_origin: path to the origin safetensors file
-/// - path_dest: path to the destination safetensors file
-///
-/// Returns
-/// - TensorDiff describing changed / new tensors between origin and dest
-#[pyfunction]
-#[pyo3(text_signature = "(path_origin, path_dest)")]
-#[doc = "Compute a tensor-level diff between two safetensors files.\n\nParameters:\n- path_origin: path to the origin safetensors file\n- path_dest: path to the destination safetensors file\n\nReturns:\n- TensorDiff describing changed / new tensors between origin and dest"]
-pub fn resolve_diff(path_origin: String, path_dest: String) -> PyResult<TensorDiff> {
-    let origin_bytes = read_bytes_from_path(&path_origin)?;
-    let dest_bytes = read_bytes_from_path(&path_dest)?;
-
-    let origin = SafeTensors::deserialize(&origin_bytes)
-        .map_err(|e| exceptions::PyRuntimeError::new_err(format!("origin deserialize: {}", e)))?;
-    let dest = SafeTensors::deserialize(&dest_bytes)
-        .map_err(|e| exceptions::PyRuntimeError::new_err(format!("dest deserialize: {}", e)))?;
-
-    diff::resolve_diff(origin, dest)
-        .map_err(|e| exceptions::PyRuntimeError::new_err(format!("diff error: {}", e)))
-}
-
 /// Compute a patch file that transforms `path_origin` -> `path_dest` and write
 /// it to `out_patch` on disk.
 ///
@@ -108,19 +70,18 @@ pub fn resolve_diff_and_write_patch(
     out_patch: String,
     allow_lossy: Option<bool>,
 ) -> PyResult<()> {
-    let origin_file = std::fs::read(&path_origin)
-        .map_err(|e| exceptions::PyIOError::new_err(format!("read origin error: {}", e)))?;
-    let origin_res = SafeTensors::deserialize(&origin_file)
+    let origin_bytes = read_bytes_from_path(&path_origin)?;
+    let dest_bytes = read_bytes_from_path(&path_dest)?;
+
+    let origin_tensor = SafeTensors::deserialize(&origin_bytes)
         .map_err(|e| exceptions::PyRuntimeError::new_err(format!("origin deserialize: {}", e)))?;
 
-    let dest_file = std::fs::read(&path_dest)
-        .map_err(|e| exceptions::PyIOError::new_err(format!("read dest error: {}", e)))?;
-    let dest_res = SafeTensors::deserialize(&dest_file)
+    let dest_tensor = SafeTensors::deserialize(&dest_bytes)
         .map_err(|e| exceptions::PyRuntimeError::new_err(format!("dest deserialize: {}", e)))?;
 
     let out_path = std::path::Path::new(&out_patch);
     let allow = allow_lossy.unwrap_or(false);
-    crate::diff::resolve_diff_and_write_patch(origin_res, dest_res, out_path, allow)
+    diff::resolve_diff_and_write_patch(origin_tensor, dest_tensor, out_path, allow)
         .map(|_d| ())
         .map_err(|e| {
             exceptions::PyRuntimeError::new_err(format!("resolve/write patch failed: {}", e))
@@ -408,7 +369,6 @@ fn read_bytes_from_path(path: &str) -> PyResult<Vec<u8>> {
 
 pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Curated Python API surface
-    m.add_function(wrap_pyfunction!(resolve_diff, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_diff_and_write_patch, m)?)?;
     m.add_function(wrap_pyfunction!(create_patch, m)?)?;
     m.add_function(wrap_pyfunction!(available_patches, m)?)?;
