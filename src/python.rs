@@ -1,9 +1,10 @@
 use pyo3::{exceptions, prelude::*};
 use safetensors::SafeTensors;
 
-use crate::diff::{self, TensorDiff};
-use crate::tensor_patch::TensorPatchFile;
+use crate::diff::{self};
+use crate::tensor_patch::{TensorPatch, TensorPatchFile, TensorPatchView};
 use safetensors::Dtype;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
@@ -47,7 +48,7 @@ impl Patch {
         Ok(Patch { data })
     }
 
-    pub fn inspect(&self) -> PyResult<(String, String, u64, u64, Vec<String>)> {
+    pub fn inspect(&self) -> PyResult<TensorPatchView> {
         inspect_patch_bytes(self.data.clone())
     }
 }
@@ -123,43 +124,31 @@ pub fn available_patches(path: String) -> PyResult<Vec<String>> {
 /// Inspect basic header information and available patch names for a patch file
 /// Inspect a patch file and return header info and available patch names.
 ///
-/// Returns (origin_hash, dest_hash, metadata_len, data_offset, [patch names])
+/// Returns tensor_patch_view (Contains header and metadata map for each tensor patch))
 #[pyfunction]
 #[pyo3(text_signature = "(path)")]
-#[doc = "Inspect a patch file and return header info and available patch names. Returns (origin_hash, dest_hash, metadata_len, data_offset, [patch names])"]
-pub fn inspect_patch_file(path: String) -> PyResult<(String, String, u64, u64, Vec<String>)> {
+#[doc = "Inspect a patch file and return header info and available patch names. Returns tensor_patch_view (Contains header and metadata map for each tensor patch)"]
+pub fn inspect_patch_file(path: String) -> PyResult<TensorPatchView> {
     let p = Path::new(&path);
     let file = File::open(p)
         .map_err(|e| exceptions::PyIOError::new_err(format!("open file error: {}", e)))?;
     let tpf = TensorPatchFile::open(file)
         .map_err(|e| exceptions::PyIOError::new_err(format!("open patch file error: {}", e)))?;
-    let header = tpf.header();
-    Ok((
-        header.origin_hash.clone(),
-        header.dest_hash.clone(),
-        header.metadata_len,
-        header.data_offset,
-        tpf.available_patches(),
-    ))
+    Ok(tpf.into_view())
 }
 
 /// Inspect a patch stored in-memory as bytes
 /// Inspect patch bytes in-memory and return header info and available patch names.
+///
+/// Returns tensor_patch_view (Contains header and metadata map for each tensor patch)
 #[pyfunction]
 #[pyo3(text_signature = "(data)")]
-#[doc = "Inspect patch bytes in-memory and return header info and available patch names."]
-pub fn inspect_patch_bytes(data: Vec<u8>) -> PyResult<(String, String, u64, u64, Vec<String>)> {
+#[doc = "Inspect patch bytes in-memory and return header info and available patch names. Returns tensor_patch_view (Contains header and metadata map for each tensor patch)"]
+pub fn inspect_patch_bytes(data: Vec<u8>) -> PyResult<TensorPatchView> {
     let cursor = Cursor::new(data);
     let tpf = TensorPatchFile::open(cursor)
         .map_err(|e| exceptions::PyIOError::new_err(format!("open patch bytes error: {}", e)))?;
-    let header = tpf.header();
-    Ok((
-        header.origin_hash.clone(),
-        header.dest_hash.clone(),
-        header.metadata_len,
-        header.data_offset,
-        tpf.available_patches(),
-    ))
+    Ok(tpf.into_view())
 }
 
 /// Read all patches and payloads from in-memory patch bytes
@@ -228,10 +217,8 @@ pub fn create_patch(path_origin: String, path_dest: String) -> PyResult<Patch> {
 /// (name, dtype_str, shape, data_bytes, is_delta)
 #[pyfunction]
 #[pyo3(text_signature = "(path)")]
-#[doc = "Read all patches from a patch file and return a list of tuples (name, dtype_str, shape, data_bytes, is_delta)"]
-pub fn read_all_patches(
-    path: String,
-) -> PyResult<Vec<(String, String, Vec<usize>, Vec<u8>, bool)>> {
+#[doc = "Read all patches from a patch file and return a dictionary of: <tensor_name:(patch_metadata, patch_bytes)>"]
+pub fn read_all_patches(path: String) -> PyResult<HashMap<String, (TensorPatch, Vec<u8>)>> {
     let p = Path::new(&path);
     let file = File::open(p)
         .map_err(|e| exceptions::PyIOError::new_err(format!("open file error: {}", e)))?;
@@ -241,10 +228,9 @@ pub fn read_all_patches(
         .read_all_patches()
         .map_err(|e| exceptions::PyIOError::new_err(format!("read_all_patches error: {}", e)))?;
 
-    let mut out: Vec<(String, String, Vec<usize>, Vec<u8>, bool)> = Vec::new();
+    let mut out: HashMap<String, (TensorPatch, Vec<u8>)> = HashMap::new();
     for (name, (patch, data)) in all.into_iter() {
-        let dtype_s = dtype_to_str(&patch.dtype).to_string();
-        out.push((name, dtype_s, patch.shape, data, patch.is_delta));
+        out.insert(name, (patch, data));
     }
     Ok(out)
 }
@@ -380,7 +366,8 @@ pub(crate) fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(create_patch, m)?)?;
     m.add_function(wrap_pyfunction!(apply_patch_from_files, m)?)?;
     m.add_function(wrap_pyfunction!(apply_patch_from_bytes, m)?)?;
-    m.add_class::<TensorDiff>()?;
     m.add_class::<Patch>()?;
+    m.add_class::<TensorPatch>()?;
+    m.add_class::<TensorPatchView>()?;
     Ok(())
 }

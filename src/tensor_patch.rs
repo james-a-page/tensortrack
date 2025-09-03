@@ -1,4 +1,5 @@
 use memmap2::MmapMut;
+use pyo3::prelude::*;
 use safetensors::Dtype;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -8,13 +9,20 @@ const MAGIC_NUMBER: &[u8; 4] = b"TPAT"; // Tensor PATch magic number
 const CURRENT_VERSION: u8 = 1;
 
 /// Represents the header of a tensor patch file
-#[derive(Debug, Serialize, Deserialize)]
+#[pyclass]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PatchHeader {
+    #[pyo3(get)]
     pub version: u8,
+    #[pyo3(get)]
     pub compression: Option<String>,
+    #[pyo3(get)]
     pub origin_hash: String,
+    #[pyo3(get)]
     pub dest_hash: String,
+    #[pyo3(get)]
     pub metadata_len: u64,
+    #[pyo3(get)]
     pub data_offset: u64,
 }
 
@@ -33,13 +41,27 @@ impl PatchHeader {
 
 /// Represents a patch for a single tensor
 #[derive(Debug, Clone, serde::Deserialize, Serialize)]
+#[pyclass]
 pub struct TensorPatch {
     pub dtype: Dtype,
+    #[pyo3(get)]
     pub shape: Vec<usize>,
+    #[pyo3(get)]
     pub data_offset: u64,
+    #[pyo3(get)]
     pub data_len: u64,
+    #[pyo3(get)]
     pub is_delta: bool,
+    #[pyo3(get)]
     pub compression: Option<String>,
+}
+
+#[pyclass]
+pub struct TensorPatchView {
+    #[pyo3(get)]
+    header: PatchHeader,
+    #[pyo3(get)]
+    patch_map: std::collections::HashMap<String, TensorPatch>,
 }
 
 /// Main struct for handling tensor patch files
@@ -354,6 +376,13 @@ impl<T: Read + Write + Seek> TensorPatchFile<T> {
             out.insert(k.clone(), (p, data));
         }
         Ok(out)
+    }
+
+    pub fn into_view(self) -> TensorPatchView {
+        TensorPatchView {
+            header: self.header,
+            patch_map: self.patch_map,
+        }
     }
 }
 
