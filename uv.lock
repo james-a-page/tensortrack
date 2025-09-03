@@ -1212,7 +1212,7 @@ wheels = [
 
 [[package]]
 name = "tensortracker"
-version = "0.1.1.dev14"
+version = "0.1.1.dev19"
 source = { editable = "." }
 dependencies = [
     { name = "maturin" },

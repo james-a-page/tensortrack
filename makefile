@@ -25,7 +25,7 @@ test: get-version
 	# Build/install python extension for tests
 	uv run maturin develop
 	# Run Python integration tests (they will skip if extension/deps not present)
-	uv run pytest tests/python -q || true
+	uv run python tests/python_integration/run_tests.py --verbose || true
 
 # Show current version
 version:
